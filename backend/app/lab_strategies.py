@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -12,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import DB_PATH
+from app.database import transaction
 from app.models import Adjustment, Interval, RunSummary
 from app.strategy_code_api import MAX_CODE_CHARS, StrategyLanguage
 
@@ -210,9 +210,7 @@ class LabStrategyStore:
                 db.execute("ALTER TABLE lab_strategies ADD COLUMN package_b64 TEXT")
 
     def _connect(self):
-        db = sqlite3.connect(self.path)
-        db.row_factory = sqlite3.Row
-        return db
+        return transaction(self.path)
 
     def list(self, owner: str):
         with self._connect() as db:

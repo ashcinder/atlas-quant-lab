@@ -29,6 +29,8 @@ const browserProofRuntime: Plugin = {
   },
   generateBundle() {
     for (const [name, path] of Object.entries(proofAssets)) {
+      // Noir's own import.meta.url references already emit hashed WASM in production.
+      if (name.endsWith('.wasm')) continue
       this.emitFile({ type: 'asset', fileName: `${proofRuntime}/${name}`, source: readFileSync(moduleFile(path)) })
     }
   },

@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import ValidationError
 
 from app.config import DATA_DIR, DB_PATH
+from app.database import transaction
 from app.quantjudge import canonical_json, json_object, sha256_hex, utc_now
 from app.strategy_studio_models import StrategyManifest, StrategyWorkflow
 
@@ -373,12 +374,8 @@ class StrategyStudioStore:
         )
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=15)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
-        return connection
+    def _connect(self):
+        return transaction(self.path, timeout=15, foreign_keys=True, wal=True)
 
     def _initialize(self) -> None:
         with self._connect() as connection:

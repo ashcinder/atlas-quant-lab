@@ -11,6 +11,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from app.config import DB_PATH
+from app.database import transaction
 from app.quantjudge import canonical_json, sha256_hex, utc_now
 
 ProjectStage = Literal["draft", "composed", "validated", "versioned", "published"]
@@ -71,12 +72,8 @@ class StrategyProjectStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=20)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
-        return connection
+    def _connect(self):
+        return transaction(self.path, timeout=20, foreign_keys=True, wal=True)
 
     def _initialize(self) -> None:
         with self._connect() as connection:

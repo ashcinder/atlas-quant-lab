@@ -1,7 +1,6 @@
 """Scheduled market publication. HTTP consumers never fetch upstream data."""
 import hashlib
 import json
-import sqlite3
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -12,6 +11,7 @@ import numpy as np
 from app.compute_objects import ComputeObjects, canonical_bytes
 from app.config import DB_PATH
 from app.data.service import DataBundle
+from app.database import transaction
 from app.models import Asset
 
 
@@ -35,7 +35,7 @@ class MarketPublication:
             db.execute("CREATE TABLE IF NOT EXISTS market_versions (dataset_id TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
 
     def connect(self):
-        return sqlite3.connect(self.path, timeout=15)
+        return transaction(self.path, timeout=15, rows=False)
 
     def publish(
         self,

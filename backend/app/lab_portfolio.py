@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import threading
 import time
 from datetime import UTC, date, datetime
@@ -25,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import lab_report_storage, rqalpha_backtests, rqalpha_industries
 from app.compute_objects import canonical_bytes
+from app.database import transaction
 from app.execution import parameter_values
 from app.lab_portfolio_market import PortfolioMarket, PortfolioMarketError
 from app.lab_strategies import MAX_LAB_PACKAGE_B64, LabMultiSettings, require_lab_owner
@@ -198,9 +198,7 @@ class LabPortfolioStore:
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS lab_multi_run_request ON lab_multi_runs(owner,request_id)")
 
     def connect(self):
-        db = sqlite3.connect(self.drafts.path, timeout=15)
-        db.row_factory = sqlite3.Row
-        return db
+        return transaction(self.drafts.path, timeout=15)
 
     def fresh_draft(self, owner, body):
         draft = self.drafts.get(owner, body.strategy_id)

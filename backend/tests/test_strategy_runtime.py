@@ -739,3 +739,64 @@ def test_published_example_subscription_execution_and_asset_ledger(runtime):
     assert len(ledger["positions"]) == 1
     assert ledger["runs"][0]["quantity"] == result["quantity"]
     assert store.ledger("outsider", None, None, None, None, None, None, None, 50, 0)["fills"] == []
+
+
+@pytest.mark.parametrize("mode", ["legacy", "browser"])
+def test_batched_run_views(runtime, monkeypatch, mode):
+    from contextlib import contextmanager
+
+    store, _ = runtime
+    version = release(store)
+    run = store.create_run("alice", RunCreate(
+        release_id=version["id"], market="US", symbol="AAPL", initial_cash="1000",
+    ))
+    monkeypatch.setenv("ATLAS_COMPUTE_MODE", mode)
+    original = store._connect
+    statements = []
+
+    @contextmanager
+    def traced():
+        with original() as db:
+            db.set_trace_callback(statements.append)
+            yield db
+
+    monkeypatch.setattr(store, "_connect", traced)
+    assert len(store.list_runs("alice")) == 1
+    count = len(statements)
+    with original() as db:
+        row = dict(db.execute("SELECT * FROM strategy_runs").fetchone())
+        for i in range(20):
+            row.update(id=f"copy-{i}", updated_at=f"2026-01-{i+1:02d}", status="active")
+            db.execute(
+                f"INSERT INTO strategy_runs VALUES ({','.join('?' for _ in row)})",
+                tuple(row.values()),
+            )
+        for ts in (1, 2):
+            db.execute(
+                """INSERT INTO strategy_equity VALUES
+                   ('copy-2','alice',?,'1100','1000','100','10','0.1','now')""", (ts,),
+            )
+            db.execute(
+                """INSERT INTO strategy_signals
+                   (id,owner_id,run_id,bar_time,target,reason,status,created_at)
+                   VALUES (?,'alice','copy-2',?,'1','test','recommendation','now')""",
+                (f"s{ts}", ts),
+            )
+        db.execute(
+            """INSERT INTO strategy_external_fills VALUES
+               ('f','alice','copy-2','s2','o',?,'AAPL','buy','1','10','1','EUR',
+                '0','platform_sim','now','t')""", (run["account_id"],),
+        )
+        ids = [r[0] for r in db.execute(
+            "SELECT id FROM strategy_runs WHERE owner_id='alice' ORDER BY updated_at DESC"
+        )]
+    expected = [store.get_run("alice", key) for key in ids]
+    statements.clear()
+    actual = store.list_runs("alice", "US", "platform_sim")
+    assert len(statements) == count == 6
+    assert actual == expected
+    latest = next(item for item in actual if item["id"] == "copy-2")
+    assert latest["recommendation"]["id"] == "s2"
+    assert latest["valuation_at"] == 2
+    assert latest["valuation_status"] == "incomplete"
+    assert store.list_runs("bob") == []

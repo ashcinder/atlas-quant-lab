@@ -566,3 +566,92 @@ def test_project_native_run_rejects_changed_account_before_executing(architectur
         headers={"X-Atlas-Lab-Owner": owner(architecture.other)})
     assert response.status_code == 403
     assert not called
+
+
+@pytest.mark.parametrize("forged", [
+    {"complete": True, "total_score": 100, "dimensions": []},
+    {"complete": True, "total_score": 99, "dimensions": [
+        {"id": "backtest_live_consistency", "score": 99, "status": "evaluated", "period": {}}
+    ]},
+    {"total_score": 80},
+])
+def test_browser_scoring_is_server_owned(architecture, published, forged):
+    payload = upload(published)
+    payload["result"] = {**published.result, "evaluation": forged}
+    response = architecture.client.post("/api/v1/compute/runs", json=payload)
+    assert response.status_code == 201
+    result = response.json()
+    assert result["compute"]["proof_status"] == "unverified"
+    evaluation = result["evaluation"]
+    assert evaluation == published.result["evaluation"]
+    assert len(evaluation["dimensions"]) == 6
+    live = next(d for d in evaluation["dimensions"] if d["id"] == "backtest_live_consistency")
+    assert live["status"] == "not_evaluable" and live["score"] is None
+    assert evaluation["complete"] is False and evaluation["total_score"] is None
+    stored = architecture.runs.get(owner(architecture.client), result["run_id"])
+    assert stored["evaluation"] == evaluation
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_research_save_is_atomic(architecture, published, monkeypatch, reject):
+    import sqlite3
+    from unittest.mock import Mock
+
+    from app.research import ResearchService
+
+    service = ResearchService(None, architecture.path)
+    service.shutdown()
+    objects = architecture.objects
+    put = Mock(wraps=objects.put)
+    monkeypatch.setattr(objects, "put", put)
+    with architecture.runs._connect() as db:
+        if reject:
+            db.execute("""CREATE TRIGGER fail_job BEFORE INSERT ON research_jobs
+                          BEGIN SELECT RAISE(ABORT,'test failure'); END""")
+    result = dict(job_id="fixture", symbol="TEST", interval="1d", objective="return",
+                  data_source="fixture", tested_combinations=0, candidates=[],
+                  walk_forward=[], summary={}, warnings=[], created_at="2026-01-01T00:00:00Z")
+    payload = upload(published, mode="research", result=result)
+    if reject:
+        with pytest.raises(sqlite3.IntegrityError, match="test failure"):
+            architecture.client.post("/api/v1/compute/runs", json=payload)
+    else:
+        response = architecture.client.post("/api/v1/compute/runs", json=payload)
+        assert response.status_code == 201
+    assert put.call_count == 1
+    with architecture.runs._connect() as db:
+        runs = db.execute("SELECT result_json FROM backtest_runs").fetchall()
+        jobs = db.execute("SELECT result_json FROM research_jobs").fetchall()
+    assert len(runs) == len(jobs) == int(not reject)
+    if not reject:
+        digest = json.loads(runs[0][0])["_object_sha256"]
+        assert json.loads(jobs[0][0]) == {"_object_sha256": digest}
+        assert objects.read("private", digest) == response.json()
+
+
+def test_native_job_http_budget_and_result(architecture, published, monkeypatch):
+    from time import monotonic, sleep
+
+    from app.backtest import native
+    from app.models import BacktestResult
+
+    client = architecture.client
+    result = BacktestResult.model_validate({**published.result, "backtest_engine": "vnpy"})
+    monkeypatch.setattr(native, "run_native", lambda *_: result)
+    url = "/api/v1/backtests/native-jobs"
+    payload = json.dumps({"backtest_engine": "vnpy", "persist": False}).encode()
+    body = payload + b" " * 4_000_000
+    response = client.post(url, content=body, headers={"Content-Type": "application/json"})
+    assert response.status_code == 202
+    job = f"{url}/{response.json()['job_id']}"
+    assert architecture.other.get(job).status_code == 404
+    deadline = monotonic() + 3
+    while monotonic() < deadline:
+        state = client.get(job).json()
+        if state["status"] != "running":
+            break
+        sleep(0.01)
+    assert state == {"status": "completed", "result": result.model_dump(mode="json")}
+    monkeypatch.setitem(main.BODY_LIMITS, url, len(payload) - 1)
+    denied = client.post(url, content=payload, headers={"Content-Type": "application/json"})
+    assert denied.status_code == 413

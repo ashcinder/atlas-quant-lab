@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.database import transaction
 from app.execution import run_private_strategy
 from app.execution_models import ExecutionRequest
 from app.sandbox import RunnerFailure, RunnerUnavailable
@@ -26,7 +27,7 @@ class AttestationSubmission(BaseModel):
 
 def execution_router(studio, proofs):
     router = APIRouter(prefix="/api/v1/quantjudge")
-    with sqlite3.connect(studio.path) as connection:
+    with transaction(studio.path, rows=False) as connection:
         connection.execute("""CREATE TABLE IF NOT EXISTS qj_tee_challenges (
             id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, package_id TEXT NOT NULL,
             nonce TEXT NOT NULL, binding TEXT NOT NULL, expires INTEGER NOT NULL,
@@ -114,7 +115,7 @@ def execution_router(studio, proofs):
             json.dumps(statement, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         expires = int(time.time()) + 300
-        with sqlite3.connect(studio.path) as connection:
+        with transaction(studio.path, rows=False) as connection:
             connection.execute(
                 "DELETE FROM qj_tee_challenges WHERE expires < ?", (int(time.time()),)
             )
@@ -145,7 +146,7 @@ def execution_router(studio, proofs):
         developer_token: str | None = Header(default=None, alias="X-Developer-Token"),
     ):
         access(agent_id, package_id, developer_token)
-        with sqlite3.connect(studio.path) as connection:
+        with transaction(studio.path, rows=False) as connection:
             connection.row_factory = sqlite3.Row
             row = connection.execute(
                 "SELECT * FROM qj_tee_challenges WHERE id=? AND agent_id=? "
@@ -164,7 +165,7 @@ def execution_router(studio, proofs):
             raise HTTPException(503, "TEE 验证器未配置") from exc
         except (AttestationError, ValueError, OSError) as exc:
             raise HTTPException(422, "硬件证明验证失败") from exc
-        with sqlite3.connect(studio.path) as connection:
+        with transaction(studio.path, rows=False) as connection:
             changed = connection.execute(
                 "UPDATE qj_tee_challenges SET consumed=1 WHERE id=? AND consumed=0 AND expires>=?",
                 (request.challenge_id, int(time.time())),

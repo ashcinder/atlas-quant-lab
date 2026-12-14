@@ -20,7 +20,7 @@ it('uses the complete published range for empty native HF dates and keeps the sh
  expect(body.execution_model).toBe('unified')
  expect(body.start).toBe(new Date(1528680600*1000).toISOString())
  expect(body.end).toBe(new Date(1786069200*1000).toISOString())
- expect(call[2]).toBe(660000)
+ expect(call[2]).toBe(720000)
 })
 
 it('submits crypto minute backtests once and polls until the native report is ready', async () => {

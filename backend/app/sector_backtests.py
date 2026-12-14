@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 import re
-import sqlite3
+from contextlib import contextmanager
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
@@ -17,6 +17,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
+from app.database import transaction
 from app.lab_strategies import require_lab_owner
 from app.compute_objects import ComputeObjects
 from app.config import DB_PATH
@@ -197,14 +198,14 @@ def execute_replay(root: Path, sector: Sector) -> ReplayResult:
 router = APIRouter(prefix="/api/v1/lab-sector-backtests")
 
 
+@contextmanager
 def open_history():
-    db = sqlite3.connect(DB_PATH, timeout=15)
-    db.row_factory = sqlite3.Row
-    db.execute("""CREATE TABLE IF NOT EXISTS lab_sector_history (
-                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
-                    summary TEXT NOT NULL, digest TEXT NOT NULL
-                 )""")
-    return db
+    with transaction(DB_PATH, timeout=15) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS lab_sector_history (
+                        id TEXT PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
+                        summary TEXT NOT NULL, digest TEXT NOT NULL
+                     )""")
+        yield db
 
 
 @router.get("/history")

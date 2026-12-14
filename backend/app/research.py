@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 import itertools
+import json
 import math
-import sqlite3
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import numpy as np
 
+from app.background_jobs import JobCancelled, JobCoordinator
 from app.backtest import run_backtest
 from app.config import DB_PATH
 from app.data.service import DataBundle, MarketDataService
@@ -29,7 +28,7 @@ from app.strategies import get_strategy
 from app.strategies.catalog import default_params
 
 
-class ResearchCancelled(RuntimeError):
+class ResearchCancelled(JobCancelled):
     pass
 
 
@@ -322,99 +321,51 @@ def run_research(
     )
 
 
-class ResearchService:
+class ResearchService(JobCoordinator):
+    table = "research_jobs"
+    queued = "已加入研究队列"
+    started = "正在读取行情"
+    failure = "研究失败"
+    unavailable = "后台研究暂时不可用，请稍后重试"
+
     def __init__(
-        self, data_service: MarketDataService, path: Path = DB_PATH, max_workers: int = 2
+        self, data_service: MarketDataService, path: Path = DB_PATH, max_workers: int = 2,
+        *, timeout: float = 3600,
     ) -> None:
+        from app.work_limits import work_limits
+
         self.data_service = data_service
-        self.path = path
-        self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="research")
-        self.cancel_events: dict[str, threading.Event] = {}
-        self.lock = threading.Lock()
-        self._initialize()
+        super().__init__(path, max_workers, timeout, work_limits)
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=20)
-        connection.row_factory = sqlite3.Row
-        return connection
-
-    def _initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS research_jobs (
-                    id TEXT PRIMARY KEY,
-                    request_json TEXT NOT NULL,
-                    result_json TEXT,
-                    status TEXT NOT NULL,
-                    progress REAL NOT NULL,
-                    message TEXT NOT NULL,
-                    error TEXT,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """
+    def _initialize(self, connection):
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS research_jobs (
+                id TEXT PRIMARY KEY,
+                request_json TEXT NOT NULL,
+                result_json TEXT,
+                status TEXT NOT NULL,
+                progress REAL NOT NULL,
+                message TEXT NOT NULL,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             )
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(research_jobs)")
-            }
-            if "owner_id" not in columns:
-                connection.execute(
-                    "ALTER TABLE research_jobs ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'local'"
-                )
+            """
+        )
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(research_jobs)")
+        }
+        if "owner_id" not in columns:
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_research_jobs_owner ON research_jobs(owner_id)"
+                "ALTER TABLE research_jobs ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'local'"
             )
-            connection.execute(
-                "UPDATE research_jobs SET status='failed', "
-                "error='服务重启导致任务中断', updated_at=? "
-                "WHERE status IN ('queued','running')",
-                (_now().isoformat(),),
-            )
-
-    def _update(self, job_id: str, **values: Any) -> None:
-        values["updated_at"] = _now().isoformat()
-        fields = ", ".join(f"{key}=?" for key in values)
-        with self._connect() as connection:
-            connection.execute(
-                f"UPDATE research_jobs SET {fields} WHERE id=?",  # noqa: S608 - fixed keys
-                (*values.values(), job_id),
-            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_research_jobs_owner ON research_jobs(owner_id)"
+        )
 
     def submit(self, owner_id: str, request: ResearchRequest) -> ResearchJob:
-        from app.work_limits import work_limits
-        work_limits.acquire(owner_id)
-        try:
-            return self._submit_reserved(owner_id, request)
-        except BaseException:
-            work_limits.release(owner_id)
-            raise
-
-    def _submit_reserved(self, owner_id: str, request: ResearchRequest) -> ResearchJob:
-        job_id = str(uuid4())
-        now = _now()
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO research_jobs (id, request_json, result_json, status, progress, message, error, created_at, updated_at, owner_id) VALUES (?, ?, NULL, 'queued', 0, ?, NULL, ?, ?, ?)",
-                (
-                    job_id,
-                    request.model_dump_json(),
-                    "已加入研究队列",
-                    now.isoformat(),
-                    now.isoformat(),
-                    owner_id,
-                ),
-            )
-        event = threading.Event()
-        with self.lock:
-            self.cancel_events[job_id] = event
-        self.executor.submit(self._execute, job_id, request, event, owner_id)
-        return self.get(owner_id, job_id)
-
-    def _execute(self, job_id: str, request: ResearchRequest, cancelled: threading.Event, owner_id: str) -> None:
-        try:
-            self._update(job_id, status="running", progress=0.01, message="正在读取行情")
+        def execute(job_id, cancelled):
             bundle = self.data_service.fetch(
                 request.symbol,
                 request.asset_class,
@@ -428,23 +379,13 @@ class ResearchService:
             def report(value: float, message: str) -> None:
                 self._update(job_id, progress=float(value), message=message)
 
-            result = run_research(job_id, request, bundle, cancelled, report)
-            self._update(
-                job_id,
-                status="completed",
-                progress=1.0,
-                message="研究完成",
-                result_json=result.model_dump_json(),
-            )
-        except ResearchCancelled:
-            self._update(job_id, status="cancelled", message="任务已取消")
-        except Exception as exc:
-            self._update(job_id, status="failed", message="研究失败", error=str(exc))
-        finally:
-            from app.work_limits import work_limits
-            work_limits.release(owner_id)
-            with self.lock:
-                self.cancel_events.pop(job_id, None)
+            return run_research(job_id, request, bundle, cancelled, report).model_dump_json()
+
+        key = self._submit(owner_id, execute, request_json=request.model_dump_json())
+        return self.get(owner_id, key)
+
+    def _complete(self, key, owner, result):
+        self._update(key, status="completed", progress=1.0, message="研究完成", result_json=result)
 
     def get(self, owner_id: str, job_id: str) -> ResearchJob:
         with self._connect() as connection:
@@ -475,12 +416,5 @@ class ResearchService:
         job = self.get(owner_id, job_id)
         if job.status in {"completed", "failed", "cancelled"}:
             return job
-        with self.lock:
-            event = self.cancel_events.get(job_id)
-        if event is not None:
-            event.set()
-        self._update(job_id, message="正在取消")
+        self._cancel(job_id)
         return self.get(owner_id, job_id)
-
-    def shutdown(self) -> None:
-        self.executor.shutdown(wait=False, cancel_futures=False)

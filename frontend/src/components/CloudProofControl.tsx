@@ -23,6 +23,7 @@ const labels: Record<string, string> = {
   awaiting_payment: '等待支付',
   queued: 'Proof 排队中',
   proving: 'Proof 生成中',
+  running: 'Proof 生成中',
   verified: 'ZKP 已验证',
   failed: 'Proof 生成失败',
 }
@@ -32,52 +33,114 @@ const statusConfig: Record<string, { icon: React.ReactNode; color: string; bg: s
   awaiting_payment: { icon: <LoaderCircle size={13} className="spin" />, color: 'var(--accent)', bg: 'transparent' },
   queued: { icon: <Cloud size={13} />, color: 'var(--accent)', bg: 'transparent' },
   proving: { icon: <LoaderCircle size={13} className="spin" />, color: 'var(--accent)', bg: 'transparent' },
+  running: { icon: <LoaderCircle size={13} className="spin" />, color: 'var(--accent)', bg: 'transparent' },
   verified: { icon: <ShieldCheck size={13} />, color: 'var(--positive)', bg: 'rgba(18, 134, 108, 0.1)' },
   failed: { icon: <AlertTriangle size={13} />, color: 'var(--negative)', bg: 'rgba(215, 70, 91, 0.1)' },
 }
 
-export function CloudProofControl({
-  releaseId,
-  owned = true,
-  proofStatus = 'unverified',
-  proofId,
-  sourceKind = 'python',
-}: {
+type ProofConfig = {
+  configured: boolean
+  location?: string
+  unavailable_reason?: string
+  price_bkc: string | null
+  recipient: string | null
+}
+
+let sharedConfig: Promise<ProofConfig> | undefined
+let expiresAt = 0
+
+function loadConfig() {
+  if (!sharedConfig || Date.now() >= expiresAt) {
+    expiresAt = Infinity
+    sharedConfig = request<ProofConfig>('/cloud-proofs/config').then(value => {
+      expiresAt = Date.now() + 60_000
+      return value
+    }, error => {
+      sharedConfig = undefined
+      throw error
+    })
+  }
+  return sharedConfig
+}
+
+type ProofProps = {
   releaseId: string
   owned?: boolean
   proofStatus?: string
   proofId?: string
   sourceKind?: string
-}) {
+}
+
+export function CloudProofControl(props: ProofProps) {
+  return <ReleaseProof key={JSON.stringify([props.releaseId, props.owned, props.sourceKind])} {...props} />
+}
+
+function ReleaseProof({
+  releaseId,
+  owned = true,
+  proofStatus = 'unverified',
+  proofId,
+  sourceKind = 'python',
+}: ProofProps) {
   const [open, setOpen] = useState(false)
-  const [job, setJob] = useState<Job | null>(null)
-  const [config, setConfig] = useState<{
-    configured: boolean
-    location?: string
-    unavailable_reason?: string
-    price_bkc: string
-    recipient: string
-  } | null>(null)
+  const [job, setJob] = useState<Job | null>()
+  const [config, setConfig] = useState<ProofConfig | null>(null)
   const [symbol, setSymbol] = useState('BTC-USD')
   const [coverage,setCoverage]=useState<{bar_count:number;period_start:string;period_end:string}|null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [consent, setConsent] = useState(false)
 
+  const eligible = owned && sourceKind === 'python'
   useEffect(() => {
-    if (!owned || sourceKind !== 'python') return
+    if (!eligible) return
     let active = true
-    const load = () =>
-      request<Job[]>(`/strategy-releases/${releaseId}/proof-jobs`)
-        .then((j) => { if (active) setJob(j[0] || null) })
-        .catch(() => {})
-    void load()
-    const timer = setInterval(load, 5000)
-    request<typeof config>('/cloud-proofs/config')
-      .then((c) => { if (active) setConfig(c) })
-      .catch(() => {})
-    return () => { active = false; clearInterval(timer) }
-  }, [releaseId, owned, sourceKind])
+    loadConfig().then(value => { if (active) setConfig(value) }).catch(() => {})
+    return () => { active = false }
+  }, [eligible])
+
+  // undefined needs an initial lookup; null is a confirmed empty history.
+  const jobStatus = job === undefined ? undefined : job?.status ?? null
+  useEffect(() => {
+    if (!eligible || (jobStatus !== undefined && !['queued', 'proving', 'running'].includes(jobStatus ?? ''))) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: number | undefined
+    let inFlight = false
+    function schedule() {
+      if (!signal.aborted && document.visibilityState !== 'hidden') {
+        timer = window.setTimeout(load, 5000)
+      }
+    }
+    async function load() {
+      if (signal.aborted || inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
+      try {
+        const jobs = await request<Job[]>(`/strategy-releases/${releaseId}/proof-jobs`, { signal })
+        if (signal.aborted) return
+        const next = jobs[0] ?? null
+        setJob(next)
+        // A status change restarts the effect. Otherwise wait from completion.
+        if (next?.status === jobStatus && next) schedule()
+      } catch {
+        if (jobStatus) schedule()
+      } finally {
+        inFlight = false
+      }
+    }
+    function visibilityChanged() {
+      window.clearTimeout(timer)
+      if (document.visibilityState !== 'hidden') void load()
+    }
+    document.addEventListener('visibilitychange', visibilityChanged)
+    if (jobStatus === undefined) void load()
+    else schedule()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [eligible, releaseId, jobStatus])
 
   async function create() {
     setBusy(true)

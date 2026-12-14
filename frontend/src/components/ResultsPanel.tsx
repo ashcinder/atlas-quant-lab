@@ -12,6 +12,7 @@ const EquityChart = lazy(() =>
 )
 
 interface Props {
+  active?: boolean
   result: BacktestResult | PortfolioResult | null
   loading: boolean
   panelMode: ResultsPanelMode
@@ -54,15 +55,17 @@ function resultCurrency(result: BacktestResult | PortfolioResult): string | null
 
 const tradeTime = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 
-export function ResultsPanel({ result, loading, panelMode, onPanelMode, controls = true, proofAction, allowPublish = true }: Props) {
+export function ResultsPanel({ active = true, result, loading, panelMode, onPanelMode, controls = true, proofAction, allowPublish = true }: Props) {
   const [tab, setTab] = useState<'summary' | 'trades' | 'risk' | 'warnings'>('summary')
   const [tradePage, setTradePage] = useState({ runId: '', index: 0 })
+  // Retain navigation and report actions across tab switches, without hidden charts or trade rows.
+  if (!active && (!result || loading)) return null
   const metrics = result?.metrics ?? {}
   const tradeCount = metrics.trade_count ?? result?.trades.length ?? 0
   const visibleCount = result?.trades.length ?? 0
   const pages = Math.max(1, Math.ceil(visibleCount / 200))
   const page = tradePage.runId === result?.run_id ? Math.min(tradePage.index, pages - 1) : 0
-  const pageTrades = result?.trades.slice(page * 200, (page + 1) * 200) ?? []
+  const pageTrades = active && tab === 'trades' ? result?.trades.slice(page * 200, (page + 1) * 200) ?? [] : []
   const currency = result ? resultCurrency(result) : null
   const money = (value: number | null | undefined) => currency ? formatMoney(value, currency) : formatNumber(value)
   return (
@@ -85,7 +88,7 @@ export function ResultsPanel({ result, loading, panelMode, onPanelMode, controls
           {proofAction}</div> : null}
         {loading ? <div className="result-loading" role="status" aria-live="polite"><span className="pulse-line" /><span>正在标准化行情、生成信号并逐笔撮合…</span></div> : null}
         {!loading && !result ? <div className="result-empty"><BarChart3 size={18} /><span>运行回测后，这里会显示收益、风险与逐笔交易。</span></div> : null}
-        {!loading && result && tab === 'summary' ? (
+        {active && !loading && result && tab === 'summary' ? (
           <div className="summary-grid">
             <div className="metrics-grid">
               {metricDefinitions.map(([key, label, kind]) => {
@@ -103,7 +106,7 @@ export function ResultsPanel({ result, loading, panelMode, onPanelMode, controls
             </section> : null}
           </div>
         ) : null}
-        {!loading && result && tab === 'trades' ? (
+        {active && !loading && result && tab === 'trades' ? (
           <div className="table-scroll">
             {visibleCount > 0 && visibleCount < tradeCount && 'bar_count' in result ? <p>报告保留首笔和最近 {formatNumber(visibleCount - 1, 0)} 笔成交，共 {formatNumber(tradeCount, 0)} 笔计入统计。</p> : null}
             {pages > 1 ? <div className="result-trade-pages" aria-label="成交记录分页">
@@ -116,14 +119,14 @@ export function ResultsPanel({ result, loading, panelMode, onPanelMode, controls
             </table>
           </div>
         ) : null}
-        {!loading && result && tab === 'risk' ? (
+        {active && !loading && result && tab === 'risk' ? (
           <div className="risk-grid">
             {Object.entries(metrics).filter(([key]) => ['var_95', 'cvar_95', 'calmar', 'information_ratio', 'beta', 'profit_factor', 'expectancy', 'turnover', 'average_exposure', 'return_t_stat', 'return_p_value', 'fees_paid'].includes(key)).map(([key, value]) => <div key={key}><span>{riskLabels[key] ?? key}</span><strong>{key.includes('var') || key.includes('exposure') ? formatPercent(value) : formatNumber(value)}</strong></div>)}
             {'risk_contribution' in result ? <div className="risk-contribution"><span>风险贡献</span>{Object.entries(result.risk_contribution).map(([symbol, value]) => <p key={symbol}><b>{symbol}</b><i style={{ width: `${Math.max(0, value * 100)}%` }} /><em>{formatPercent(value)}</em></p>)}</div> : null}
             {'correlation' in result ? <div className="correlation-table"><h3>资产相关性</h3><p>基于本次历史样本；“—”表示波动不足等原因导致无法定义。</p><div><table><thead><tr><th scope="col">资产</th>{Object.keys(result.correlation).map((symbol) => <th scope="col" key={symbol}>{symbol}</th>)}</tr></thead><tbody>{Object.entries(result.correlation).map(([symbol, values]) => <tr key={symbol}><th scope="row">{symbol}</th>{Object.keys(result.correlation).map((other) => <td key={other}>{formatNumber(values[other], 2)}</td>)}</tr>)}</tbody></table></div></div> : null}
           </div>
         ) : null}
-        {!loading && result && tab === 'warnings' ? <div className="warning-list">{result.warnings.map((warning, index) => <div key={`${warning}-${index}`}><AlertTriangle size={15} /><span>{warning}</span></div>)}</div> : null}
+        {active && !loading && result && tab === 'warnings' ? <div className="warning-list">{result.warnings.map((warning, index) => <div key={`${warning}-${index}`}><AlertTriangle size={15} /><span>{warning}</span></div>)}</div> : null}
       </div>
     </section>
   )

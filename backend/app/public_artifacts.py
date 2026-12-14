@@ -11,7 +11,6 @@ import hmac
 import os
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 import tempfile
 
@@ -19,6 +18,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from app.compute_objects import ComputeObjects, canonical_bytes
+from app.database import transaction
 from app.zkp import MAX_RECEIPT_BYTES
 from app.zkp_models import ZkPublicStatement
 
@@ -60,7 +60,7 @@ class PublicArtifacts:
             db.execute('CREATE TABLE IF NOT EXISTS public_report_exports (report_id TEXT PRIMARY KEY, proof_id TEXT, report_digest TEXT NOT NULL, receipt_digest TEXT)')
 
     def _connect(self):
-        return sqlite3.connect(self.path, timeout=15)
+        return transaction(self.path, timeout=15, rows=False)
 
     def _path(self, digest: str, suffix: str) -> Path:
         if suffix not in _MEDIA or not re.fullmatch(r'[a-f0-9]{64}', digest):

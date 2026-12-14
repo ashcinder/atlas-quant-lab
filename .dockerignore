@@ -48,3 +48,27 @@ deliverables
 # OS
 .DS_Store
 Thumbs.db
+
+# Keep local state, credentials and test outputs out of the application images.
+**/.env
+**/.env.*
+**/.npmrc
+**/*.pem
+**/*.key
+**/*.p12
+**/.data
+**/*.sqlite*
+**/*.db
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+backend/tests
+frontend/tests
+frontend/e2e
+frontend/src/**/*.test.*
+frontend/src/**/*.spec.*
+frontend/coverage
+frontend/playwright-report
+frontend/test-results
+frontend/src/tests

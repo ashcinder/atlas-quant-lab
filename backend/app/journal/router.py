@@ -6,7 +6,9 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 import httpx
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from app.auth import (
@@ -29,6 +31,8 @@ router = APIRouter()
 store = JournalStore()
 _attempts: dict[tuple[str, str], list[float]] = defaultdict(list)
 _attempt_lock = Lock()
+# Keep password checks and their rate-limit updates serialized off the event loop.
+_password_limit = CapacityLimiter(1)
 
 
 def error(status_code: int, message: str) -> JSONResponse:
@@ -132,6 +136,10 @@ async def login(request: Request):
     if not _origin_ok(request):
         return error(403, "来源不被允许")
     body = await _body(request)
+    return await to_thread.run_sync(_login, request, body, limiter=_password_limit)
+
+
+def _login(request: Request, body: dict):
     email = normalize_email(body.get("email")) if isinstance(body, dict) else ""
     account_key = email if valid_email(email) else "invalid-email"
     if _rate_limited(request, 5, 15 * 60, account_key):
@@ -165,9 +173,13 @@ async def register(request: Request):
         return error(403, "来源不被允许")
     if not ALLOW_REGISTRATION:
         return error(403, "当前服务器未开放注册")
+    body = await _body(request)
+    return await to_thread.run_sync(_register, request, body, limiter=_password_limit)
+
+
+def _register(request: Request, body: dict):
     if _rate_limited(request, 5, 60 * 60):
         return error(429, "注册尝试过于频繁，请稍后再试")
-    body = await _body(request)
     email = normalize_email(body.get("email")) if isinstance(body, dict) else ""
     password = body.get("password") if isinstance(body, dict) else None
     if not valid_email(email) or not valid_password(password):
@@ -208,10 +220,14 @@ def logout(request: Request):
 
 @router.post("/api/change-password")
 async def change_password(request: Request):
-    user = authenticated(request)
+    user = await run_in_threadpool(authenticated, request)
     if isinstance(user, JSONResponse):
         return user
     body = await _body(request)
+    return await to_thread.run_sync(_change_password, request, body, user, limiter=_password_limit)
+
+
+def _change_password(request: Request, body: dict, user: User):
     if _rate_limited(request, 5, 900):
         return error(429, "密码验证过于频繁，请稍后重试")
     account = store.user_by_email(user.email or "")
@@ -245,10 +261,14 @@ def get_ledger(request: Request):
 
 @router.put("/api/ledger")
 async def put_ledger(request: Request):
-    user = authenticated(request)
+    user = await run_in_threadpool(authenticated, request)
     if isinstance(user, JSONResponse):
         return user
     body = await _body(request)
+    return await run_in_threadpool(_put_ledger, body, user)
+
+
+def _put_ledger(body: dict, user: User):
     if type(body.get("revision")) is not int or body["revision"] < 0:
         return error(400, "账本版本无效")
     try:
@@ -265,10 +285,14 @@ async def put_ledger(request: Request):
 
 @router.post("/api/reset")
 async def reset(request: Request):
-    user = authenticated(request)
+    user = await run_in_threadpool(authenticated, request)
     if isinstance(user, JSONResponse):
         return user
     body = await _body(request)
+    return await run_in_threadpool(_reset, body, user)
+
+
+def _reset(body: dict, user: User):
     if (
         not isinstance(body, dict)
         or body.get("confirmation") != "清空"
@@ -292,7 +316,7 @@ async def reset(request: Request):
 
 @router.get("/api/fx")
 async def fx(request: Request):
-    user = authenticated(request)
+    user = await run_in_threadpool(authenticated, request)
     if isinstance(user, JSONResponse):
         return user
     try:

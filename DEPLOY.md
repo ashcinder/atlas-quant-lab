@@ -11,7 +11,7 @@
 | 固定镜像离线安装 | [基础离线部署](docs/LAB_OFFLINE_DEPLOYMENT.md)，Web/API两镜像、默认关闭新付款 |
 | 完整实验室测试链 | [完整链部署](docs/LAB_CHAIN_DEPLOYMENT.md)，四镜像及三卷持久化，支持测试BKC流程 |
 
-源码构建需要应用工具链及审核制品；镜像接收方只需Docker/Compose及运维依赖，不在目标机编译。根 `Dockerfile`、`deploy/build.sh` 和 `package.sh` 的旧单镜像路线未维护；`deploy/run.sh` 已停用。`start.sh` 是Go/MySQL一次性新链开发入口，不用于恢复既有订单。
+源码构建需要应用工具链及审核制品；镜像接收方只需Docker/Compose及运维依赖，不在目标机编译。API/Web 统一由 `compose.yaml` 指向 `deploy/backend.Dockerfile` 和 `deploy/frontend.Dockerfile`，发布构建使用 `bash deploy/release/build-images.sh`；`deploy/run.sh` 已停用。`start.sh` 是Go/MySQL一次性新链开发入口，不用于恢复既有订单。
 
 ## 已有安装升级
 

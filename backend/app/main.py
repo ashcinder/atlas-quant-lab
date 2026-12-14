@@ -3,11 +3,13 @@ from contextlib import asynccontextmanager
 import json
 import re
 from datetime import UTC, datetime
+from io import BytesIO
 from threading import BoundedSemaphore
 
 import pandas as pd
 
 from fastapi import FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -198,6 +200,23 @@ async def invalid_value(_request, error):
     return JSONResponse({"error": str(error)}, status_code=400)
 
 
+BODY_LIMITS = {
+    "/api/v1/compute/runs": 256 * 1024 * 1024,
+    "/api/v1/backtests/native": 32 * 1024 * 1024,
+    "/api/v1/backtests/native-jobs": 32 * 1024 * 1024,
+}
+
+
+async def _limited_body(request: Request, limit: int) -> bytes | None:
+    # BytesIO coalesces tiny chunks and can share its immutable buffer on CPython.
+    with BytesIO() as body:
+        async for chunk in request.stream():
+            if body.tell() + len(chunk) > limit:
+                return None
+            body.write(chunk)
+        return body.getvalue()
+
+
 @app.middleware("http")
 async def require_atlas_user(request: Request, call_next):
     public_market_file = request.method in {'GET', 'HEAD'} and re.fullmatch(r'/api/v1/(?:market/files/[a-f0-9]{64}\.json|python-runtime/[A-Za-z0-9_.+-]+|public-artifacts/[a-f0-9]{64}\.(?:json|r0))', request.url.path) is not None
@@ -210,7 +229,7 @@ async def require_atlas_user(request: Request, call_next):
     ):
         if not _origin_ok(request):
             return JSONResponse({"error": "来源不被允许"}, status_code=403)
-        user = parse_session(request, journal_store.find_session_user)
+        user = await run_in_threadpool(parse_session, request, journal_store.find_session_user)
         if user is None:
             return JSONResponse({"error": "需要登录"}, status_code=401, headers={"X-Atlas-Session-Required": "1"})
         expected_lab_owner = request.headers.get(LAB_OWNER_HEADER)
@@ -218,33 +237,29 @@ async def require_atlas_user(request: Request, call_next):
             return JSONResponse({"error": "当前登录账号已改变。请刷新工作台后重试。"}, status_code=403,
                                 headers={"Cache-Control": "no-store"})
         request.state.user = user
-    retired_package_upload = request.method == 'POST' and re.fullmatch(
-        r'/api/v1/quantjudge/agents/[^/]+/packages', request.url.path
-    ) is not None
     if (
-        request.url.path.startswith('/api/')
-        and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}
-        and not retired_package_upload
+        request.url.path.startswith("/api/")
+        and request.method in {"POST", "PUT", "PATCH", "DELETE"}
     ):
         if not _origin_ok(request):
             return JSONResponse({"error": "来源不被允许"}, status_code=403)
-        multipart_upload = request.method == 'POST' and re.fullmatch(
-            r'/api/v1/quantjudge/agents/[^/]+/zk-proofs', request.url.path
-        ) is not None
-        content_type = request.headers.get('content-type', '').split(';')[0].strip()
-        # Full-history reports retain every account observation and fill.
-        # Python plans can contain one finite target per bar (up to 1M).
-        body_limit = (256 * 1024 * 1024 if request.url.path == '/api/v1/compute/runs'
-                      else 32 * 1024 * 1024 if request.url.path == '/api/v1/backtests/native'
-                      else MAX_RECEIPT_BYTES + 1024 * 1024 if multipart_upload else 4_000_000)
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > body_limit:
-                return JSONResponse({"error": "请求体超过大小限制"}, status_code=413)
-        if body and content_type != 'application/json' and not (multipart_upload and content_type == 'multipart/form-data'):
+        upload = request.method == "POST" and re.fullmatch(
+            r"/api/v1/quantjudge/agents/[^/]+/(packages|zk-proofs)", request.url.path
+        )
+        content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        body_limit = BODY_LIMITS.get(request.url.path, 4_000_000)
+        if upload:
+            if upload[1] == "packages" and content_type != "multipart/form-data":
+                return JSONResponse({"error": "请使用 multipart/form-data"}, status_code=415)
+            file_limit = MAX_ARCHIVE_BYTES if upload[1] == "packages" else MAX_RECEIPT_BYTES
+            body_limit = file_limit + 1024 * 1024
+        body = await _limited_body(request, body_limit)
+        if body is None:
+            return JSONResponse({"error": "请求体超过大小限制"}, status_code=413)
+        multipart = upload and content_type == "multipart/form-data"
+        if body and not multipart and content_type != "application/json":
             return JSONResponse({"error": "请使用 application/json"}, status_code=415)
-        request._body = bytes(body)
+        request._body = body
     owner = None
     if expensive_request(request.method, request.url.path):
         user = getattr(request.state, "user", None)
@@ -932,13 +947,13 @@ def download_zkp_market_dataset(market_hash: str):
     "/api/v1/quantjudge/agents/{agent_id}/zk-proofs",
     status_code=status.HTTP_201_CREATED,
 )
-async def upload_zk_proof(
+def upload_zk_proof(
     agent_id: str,
     proof_profile: str = Query(min_length=3, max_length=100),
     file: UploadFile = File(...),  # noqa: B008 - FastAPI dependency declaration
     developer_token: str | None = Header(default=None, alias="X-Developer-Token"),
 ):
-    receipt = await file.read(MAX_RECEIPT_BYTES + 1)
+    receipt = file.file.read(MAX_RECEIPT_BYTES + 1)
     try:
         return zk_proof_store.register_receipt(agent_id, proof_profile, receipt, developer_token)
     except KeyError as exc:
@@ -1091,12 +1106,12 @@ def list_quant_strategy_packages(
     "/api/v1/quantjudge/agents/{agent_id}/packages",
     status_code=status.HTTP_201_CREATED,
 )
-async def upload_quant_strategy_package(
+def upload_quant_strategy_package(
     agent_id: str,
     file: UploadFile = File(...),
     developer_token: str | None = Header(default=None, alias="X-Developer-Token"),
 ):
-    content = await file.read(MAX_ARCHIVE_BYTES + 1)
+    content = file.file.read(MAX_ARCHIVE_BYTES + 1)
     try:
         return strategy_studio_store.upload_package(
             agent_id, file.filename or "strategy.qstrategy", content, developer_token

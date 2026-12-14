@@ -74,7 +74,7 @@ docker compose -p atlas-browser -f compose.yaml -f compose.browser.yaml up -d --
 
 本地默认入口为 `http://127.0.0.1:8080`，Web、API 和行情发布器使用独立项目与持久卷。默认配置发布 BTC、ETH 日线。更多标的和周期见[浏览器部署说明](docs/BROWSER_COMPUTE.md)。Supervisor 与 MySQL 通过完整测试链配置加入。既有离线包按对应的[基础镜像](docs/LAB_OFFLINE_DEPLOYMENT.md)和[测试链镜像](docs/LAB_CHAIN_DEPLOYMENT.md)手册使用。
 
-当前 `.env.example`、`.env.lab.example`、`.env.chain.lab.example` 均为无真实凭据模板，demo关闭，测试私钥不内嵌；发布默认关注册，管理员隐藏输入密码创建成员。旧根Dockerfile和单镜像脚本未维护，`deploy/run.sh`已停用。
+当前 `.env.example`、`.env.lab.example`、`.env.chain.lab.example` 均为无真实凭据模板，demo关闭，测试私钥不内嵌；发布默认关注册，管理员隐藏输入密码创建成员。API/Web 统一由 `compose.yaml` 指向 `deploy/backend.Dockerfile` 和 `deploy/frontend.Dockerfile`，发布构建使用 `bash deploy/release/build-images.sh`，`deploy/run.sh`已停用。
 
 业务SQLite、缓存与签名/加密密钥保存在业务卷；完整模式还有链state、MySQL及私有链配置，必须整体停写备份。升级保留原项目/卷及创世身份，恢复到独立项目验收；不能靠重建新链恢复原付款。
 

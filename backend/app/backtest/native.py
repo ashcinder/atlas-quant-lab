@@ -1,29 +1,29 @@
 """Optional real Python engines, isolated from the API's Python dependencies."""
 import json
-import logging
+import math
 import os
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
-from tempfile import TemporaryDirectory
-from threading import Lock
-from time import monotonic
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-import pandas as pd
 import numpy as np
-from fastapi import APIRouter, HTTPException, Query, Request
+import pandas as pd
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic_core import to_json
 
+from app.background_jobs import CachedJobs
 from app.backtest.engine import serialize_bars
 from app.backtest.metrics import calculate_metrics, drawdown_series, regime_metrics
+from app.backtest.strategy_plan import definition
 from app.catalog import find_asset
-from app.config import DATA_DIR, ROOT_DIR
+from app.config import DATA_DIR, DB_PATH, ROOT_DIR
 from app.evaluation import build_evaluation
 from app.indicators import calculate_indicators, serialize_indicators
 from app.models import BacktestRequest, BacktestResult, EquityPoint, Trade
-from app.backtest.strategy_plan import definition
 from app.storage import DeletedLabComparison
+from app.work_limits import work_limits
 
 PYTHON = Path(os.environ.get('ATLAS_ENGINE_PYTHON', ROOT_DIR / '.engine-venv/bin/python'))
 BUNDLE = Path(os.environ.get('ATLAS_RQALPHA_BUNDLE', DATA_DIR / 'rqalpha/bundle'))
@@ -34,7 +34,6 @@ LONG_REPORT_THRESHOLD = 100_000
 REPORT_POINTS = 6_000
 REPORT_TRADE_LIMIT = 12_000
 NATIVE_TIMEOUT = 600
-logger = logging.getLogger(__name__)
 
 
 def engine_status():
@@ -164,6 +163,38 @@ def run_long_vnpy(r, frame, dataset_id, payload, source, note):
         return execute_worker(r, payload, source, note, frame, account_path)
 
 
+def load_bundle_bars(payload):
+    try:
+        loaded = subprocess.run(
+            [str(PYTHON), str(WORKER)],
+            input=json.dumps({**payload, "operation": "load_bundle"}),
+            text=True, capture_output=True, timeout=60, cwd=DATA_DIR,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError("RQAlpha 数据包读取超时，请缩短区间后重试") from None
+    except OSError:
+        raise ValueError("无法启动 RQAlpha 数据读取引擎，请检查引擎环境") from None
+    except UnicodeError:
+        raise ValueError("RQAlpha 数据包返回格式无效") from None
+    if loaded.returncode:
+        raise ValueError("RQAlpha 数据包读取失败，请检查本地数据")
+    try:
+        bars = json.loads(loaded.stdout)["bars"]
+        if not isinstance(bars, list) or len(bars) > MAX_NATIVE_BARS:
+            raise ValueError
+        for bar in bars:
+            if type(bar["time"]) is not int or not -9223372036 <= bar["time"] <= 9223372036:
+                raise ValueError
+            for field in ("open", "high", "low", "close", "volume"):
+                if type(bar[field]) not in (int, float) or not math.isfinite(bar[field]):
+                    raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        raise ValueError("RQAlpha 数据包返回格式无效") from None
+    if len(bars) < 40:
+        raise ValueError("至少需要40根K线才能回测")
+    return bars
+
+
 def run_native(r, publications):
     validate_native(r)
     if r.execution_pipeline:
@@ -227,10 +258,7 @@ def run_native(r, publications):
     if 'bars' not in payload:
         # Bundle OHLCV is loaded in the framework's environment; user source is
         # never imported. All strategy plans are then compiled by trusted code.
-        loaded=subprocess.run([str(PYTHON),str(WORKER)],input=json.dumps({**payload,'operation':'load_bundle'}),text=True,capture_output=True,timeout=60,cwd=DATA_DIR)
-        if loaded.returncode:raise ValueError('RQAlpha bundle读取失败')
-        payload['bars']=json.loads(loaded.stdout)['bars']
-        if len(payload['bars'])<40:raise ValueError('至少需要40根K线才能回测')
+        payload["bars"] = load_bundle_bars(payload)
         manifest={'dataset_id':None}
     if 'bars' in payload:
         from app.backtest.strategy_plan import prepare_plan
@@ -239,11 +267,45 @@ def run_native(r, publications):
     return execute_worker(r, payload, source, note)
 
 
+class NativeJobs(CachedJobs):
+    queued = "已加入回测队列"
+    started = "正在回测"
+    failure = "回测执行失败，请稍后重试"
+    unavailable = "后台回测暂时不可用，请稍后重试"
+
+    def __init__(self, ttl=900, limit=24, max_bytes=256 * 1024 * 1024, *,
+                 path=DB_PATH, timeout=NATIVE_TIMEOUT + 120):
+        super().__init__(path, ttl, limit, max_bytes, timeout, work_limits)
+
+    def submit(self, owner, execute):
+        def run(key, event):
+            return to_json({"status": "completed", "result": execute()})
+
+        return self._submit(owner, run)
+
+    def get(self, key, owner):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT status, error FROM native_backtest_jobs WHERE id=? AND owner_id=?",
+                (key, owner),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "找不到该回测任务，请检查历史回测或重新运行")
+        if row["status"] in ("queued", "running"):
+            return {"status": "running"}
+        if row["status"] == "failed":
+            return Response(to_json(dict(row)), media_type="application/json")
+        with self.lock:
+            self._prune()
+            cached = self.completed.get(key)
+            if cached is None or cached[0] != owner:
+                raise HTTPException(404, "回测结果已过期或服务已重启，请检查历史回测或重新运行")
+            return Response(cached[2], media_type="application/json")
+
+
 def native_router(publications, runs, drafts=None):
     router=APIRouter(prefix='/api/v1')
-    jobs = {}
-    lock = Lock()
-    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='native-backtest')
+    jobs = NativeJobs()
     @router.get('/backtest-engines')
     def engines(): return engine_status()
     @router.get('/backtests/daily-actions')
@@ -302,37 +364,11 @@ def native_router(publications, runs, drafts=None):
             validate_native(body)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        with lock:
-            for key, state in list(jobs.items()):
-                if state['finished'] is not None and monotonic() - state['finished'] > 900:
-                    del jobs[key]
-            if any(state['finished'] is None for state in jobs.values()):
-                raise HTTPException(429, '已有长区间回测正在运行，请稍后重试')
-            if len(jobs) >= 24:
-                del jobs[next(iter(jobs))]
-            job_id = uuid4().hex
-            jobs[job_id] = {'owner': owner, 'finished': None, 'status': 'running'}
+        job_id = jobs.submit(owner, lambda: execute(body, owner, payload))
+        return {"job_id": job_id}
 
-        def run():
-            try:
-                outcome = {'status': 'completed', 'result': execute(body, owner, payload)}
-            except HTTPException as exc:
-                outcome = {'status': 'failed', 'error': exc.detail}
-            except Exception:
-                logger.exception('Native backtest job %s failed', job_id)
-                outcome = {'status': 'failed', 'error': '回测执行失败，请稍后重试'}
-            with lock:
-                jobs[job_id].update(outcome, finished=monotonic())
-
-        executor.submit(run)
-        return {'job_id': job_id}
-
-    @router.get('/backtests/native-jobs/{job_id}')
+    @router.get("/backtests/native-jobs/{job_id}")
     def get_native_job(request: Request, job_id: str):
-        with lock:
-            state = jobs.get(job_id)
-            if state is None or state['owner'] != request.state.user.id:
-                raise HTTPException(404, '找不到该回测任务，请检查历史回测或重新运行')
-            return {key: value for key, value in state.items() if key not in ('owner', 'finished')}
+        return jobs.get(job_id, request.state.user.id)
 
     return router

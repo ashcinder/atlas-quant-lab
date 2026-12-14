@@ -8,7 +8,11 @@ WORKDIR /app
 RUN test "$VITE_TRINE_DEMO_MODE" = false && test -z "$VITE_TRINE_TEST_PRIVATE_KEY"
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --registry=https://mirrors.cloud.tencent.com/npm/ --no-audit --no-fund
-COPY frontend/ ./
+COPY frontend/index.html frontend/vite.config.ts frontend/postcss.config.mjs ./
+COPY frontend/tsconfig.json frontend/tsconfig.app.json frontend/tsconfig.node.json ./
+COPY frontend/scripts/sync-python-runtime.mjs ./scripts/
+COPY frontend/src ./src
+COPY frontend/public/asset-icons ./public/asset-icons
 RUN npm run build
 
 FROM nginx:1.30.6-alpine

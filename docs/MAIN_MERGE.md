@@ -8,7 +8,7 @@
 
 - 安装与两个终端开发：遵循 [README](../README.md#本地启动)，使用npm及已提交的 `package-lock.json`，无需全局安装pnpm。
 - 本机带链开发：依赖预装后使用根 `./start.sh`，另需Go和本机MySQL，每次生成新链，不能恢复旧付款订单。
-- 完整四镜像实验室与测试链：见[完整链部署](LAB_CHAIN_DEPLOYMENT.md)。基础API/Web源码容器：先完成 [部署构建前提](DEPLOYMENT.md#构建前置条件)，核对原项目和数据卷，再运行Compose。根Dockerfile仍在但未维护；旧单镜像启动器已停用。
+- 完整四镜像实验室与测试链：见[完整链部署](LAB_CHAIN_DEPLOYMENT.md)。基础API/Web源码容器：先完成 [部署构建前提](DEPLOYMENT.md#构建前置条件)，核对原项目和数据卷，再运行Compose。API/Web 统一由 `compose.yaml` 指向 `deploy/backend.Dockerfile` 和 `deploy/frontend.Dockerfile`，发布构建使用 `bash deploy/release/build-images.sh`。
 - 策略使用、发布、订阅及运行：见 [当前工作流](CURRENT_WORKSPACE_WALKTHROUGH.md)。默认空库，不自带历史验收账号、策略或Proof。
 
 ## 合入与后续能力

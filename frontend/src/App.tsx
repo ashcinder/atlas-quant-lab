@@ -15,7 +15,6 @@ import { AlertDrawer } from './components/AlertDrawer'
 import { HistoryDrawer } from './components/HistoryDrawer'
 import { IntegrityRail } from './components/IntegrityRail'
 import { MarketSidebar } from './components/MarketSidebar'
-import { PortfolioWorkspace } from './components/PortfolioWorkspace'
 import { ResultsPanel } from './components/ResultsPanel'
 import { ResizeHandle } from './components/ResizeHandle'
 import { BacktestEnginePicker } from './components/BacktestEnginePicker'
@@ -27,6 +26,7 @@ import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary'
 import { loadPreferences, savePreferences, sourceForAssetClass } from './storage'
 import type { Adjustment, Asset, BacktestResult, DataSource, FundamentalsResponse, Interval, MarketData, PortfolioResult, RunSummary, Strategy } from './types'
 
+const PortfolioWorkspace = lazy(() => import('./components/PortfolioWorkspace').then(module => ({ default: module.PortfolioWorkspace })))
 const TradingChart = lazy(() => import('./components/TradingChart').then((module) => ({ default: module.TradingChart })))
 const RqAlphaLabWorkspace = lazy(() => import('./components/RqAlphaLabWorkspace').then(module => ({ default: module.RqAlphaLabWorkspace })))
 const QuantJudgeWorkspace = lazy(() => import('./components/QuantJudgeWorkspace').then((module) => ({ default: module.QuantJudgeWorkspace })))
@@ -596,7 +596,12 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
         </main>
       </WorkspaceErrorBoundary> : null}
       {visitedModes.includes('portfolio') ? <div className="retained-workspace" hidden={mode !== 'portfolio'} inert={mode !== 'portfolio'}><WorkspaceErrorBoundary>
-        <main className="portfolio-mode"><PortfolioWorkspace catalog={assets} strategies={portfolioStrategies} interval={preferences.interval} source={preferences.source} baseCurrency={preferences.baseCurrency} runSignal={portfolioRunSignal} onLoading={setPortfolioRunning} onResult={acceptPortfolioResult} onError={setError} /><ResultsPanel result={portfolioResult} loading={portfolioRunning} panelMode="normal" onPanelMode={() => undefined} controls={false} /></main>
+        <Suspense fallback={<div className="chart-loading">加载投资组合…</div>}>
+          <main className="portfolio-mode">
+            <PortfolioWorkspace active={mode === 'portfolio'} catalog={assets} strategies={portfolioStrategies} interval={preferences.interval} source={preferences.source} baseCurrency={preferences.baseCurrency} runSignal={portfolioRunSignal} onLoading={setPortfolioRunning} onResult={acceptPortfolioResult} onError={setError} />
+            <ResultsPanel active={mode === 'portfolio'} result={portfolioResult} loading={portfolioRunning} panelMode="normal" onPanelMode={() => undefined} controls={false} />
+          </main>
+        </Suspense>
       </WorkspaceErrorBoundary></div> : null}
         {visitedModes.includes('research') ? <section className="retained-workspace trine-strategy-lab" hidden={mode !== 'research'} inert={mode !== 'research'}>
           <WorkspaceErrorBoundary>

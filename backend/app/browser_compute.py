@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.compute_mode import browser_compute_enabled
+from app.evaluation import build_evaluation
 from app.lab_strategies import require_lab_owner, single_run_snapshot
 from app.storage import DeletedLabComparison
 from app.models import BacktestResult, PortfolioResult, ResearchResult
@@ -197,7 +198,11 @@ def browser_router(runtime, publications, runs, private_compute, workspace=None,
             except KeyError:
                 raise HTTPException(422, "结果引用了未登记的行情版本") from None
         result_model = {"single": BacktestResult, "portfolio": PortfolioResult, "research": ResearchResult}[body.mode]
-        result = result_model.model_validate(body.result).model_dump(mode="json")
+        # Ignore client scores even when their shape is invalid. Metrics remain unverified.
+        report = body.result
+        if body.mode == "single":
+            report = {**report, "evaluation": None}
+        result = result_model.model_validate(report).model_dump(mode="json")
         result["run_id"] = str(uuid4())
         result["created_at"] = datetime.now(UTC).isoformat()
         if body.mode == "research":
@@ -208,16 +213,21 @@ def browser_router(runtime, publications, runs, private_compute, workspace=None,
                              "period_end": result["equity"][-1]["time"] if result.get("equity") else None}
         # Price history belongs to immutable datasets, not every saved result.
         if body.mode == "single":
+            result["evaluation"] = build_evaluation(
+                result["metrics"],
+                period={
+                    "start": result["compute"]["period_start"],
+                    "end": result["compute"]["period_end"],
+                    "observation_count": max(0, len(result["equity"]) - 1),
+                },
+                regime_metrics=result["regime_metrics"],
+            )
             result["bars"] = []
         try:
             runs.save_computed(owner, body.mode, body.request, result, publications.objects,
                                lab_strategy_id=body.lab_strategy_id)
         except DeletedLabComparison as exc:
             raise HTTPException(409, str(exc)) from exc
-        if body.mode == "research":
-            digest = publications.objects.put("private", result)
-            with runs._connect() as db:
-                db.execute("INSERT INTO research_jobs (id,owner_id,request_json,result_json,status,progress,message,error,created_at,updated_at) VALUES (?,?,?,?,'completed',1,'浏览器研究已保存（未证明）',NULL,?,?)", (result["job_id"], owner, json.dumps(body.request, ensure_ascii=False), json.dumps({"_object_sha256": digest}), result["created_at"], result["created_at"]))
         return result
 
     @router.post("/compute/private-backtests")

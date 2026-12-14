@@ -22,10 +22,11 @@ self.onmessage = async ({ data: job }: MessageEvent<ProofJob>) => {
     backend = new UltraHonkBackend(circuit.bytecode, { threads: 1 })
     let bundle: BrowserProof
     if (job.mode === 'prove') {
-      await Promise.all([
+      // Vite rewrites Noir's default URLs in builds. Dev prebundling needs explicit URLs.
+      await Promise.all(import.meta.env.DEV ? [
         abi.default({ module_or_path: new URL('noirc_abi_wasm_bg.wasm', runtime) }),
         acvm.default({ module_or_path: new URL('acvm_js_bg.wasm', runtime) }),
-      ])
+      ] : [abi.default(), acvm.default()])
       // 31 random bytes fit in the scalar field without reduction.
       let salt: Uint8Array
       do { salt = crypto.getRandomValues(new Uint8Array(31)) } while (salt.every(byte => byte === 0))

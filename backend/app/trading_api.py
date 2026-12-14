@@ -3,9 +3,9 @@
 import json
 import os
 import secrets
-import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from app.config import DB_PATH
+from app.database import transaction
 from app.trade_facts import ensure_manual_fills
 from app.trading import Exchange, ExchangeRejected, OrderInput, Venue
 
@@ -34,32 +35,33 @@ Owner = Annotated[str, Depends(owner)]
 router = APIRouter(prefix="/api/v1/trading", tags=["manual-trading"])
 
 
+@contextmanager
 def database():
-    connection = sqlite3.connect(DB_PATH, timeout=10)
-    connection.row_factory = sqlite3.Row
-    ensure_manual_fills(connection)
-    connection.execute("""CREATE TABLE IF NOT EXISTS manual_trade_orders (
-        id TEXT PRIMARY KEY, owner TEXT NOT NULL, venue TEXT NOT NULL,
-        fingerprint TEXT NOT NULL, payload TEXT NOT NULL, mode TEXT NOT NULL,
-        expires REAL NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')""")
-    connection.execute("""CREATE TABLE IF NOT EXISTS strategy_order_reservations (
-        order_id TEXT PRIMARY KEY, owner TEXT NOT NULL, account_key TEXT NOT NULL,
-        asset TEXT NOT NULL, amount TEXT NOT NULL, run_id TEXT NOT NULL,
-        signal_id TEXT, quantity TEXT NOT NULL DEFAULT '0', created_at TEXT NOT NULL)""")
-    reservation_columns = {
-        row[1] for row in connection.execute("PRAGMA table_info(strategy_order_reservations)")
-    }
-    if "signal_id" not in reservation_columns:
-        connection.execute("ALTER TABLE strategy_order_reservations ADD COLUMN signal_id TEXT")
-    if "quantity" not in reservation_columns:
+    with transaction(DB_PATH, timeout=10) as connection:
+        ensure_manual_fills(connection)
+        connection.execute("""CREATE TABLE IF NOT EXISTS manual_trade_orders (
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL, venue TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, payload TEXT NOT NULL, mode TEXT NOT NULL,
+            expires REAL NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS strategy_order_reservations (
+            order_id TEXT PRIMARY KEY, owner TEXT NOT NULL, account_key TEXT NOT NULL,
+            asset TEXT NOT NULL, amount TEXT NOT NULL, run_id TEXT NOT NULL,
+            signal_id TEXT, quantity TEXT NOT NULL DEFAULT '0', created_at TEXT NOT NULL)""")
+        reservation_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(strategy_order_reservations)")
+        }
+        if "signal_id" not in reservation_columns:
+            connection.execute("ALTER TABLE strategy_order_reservations ADD COLUMN signal_id TEXT")
+        if "quantity" not in reservation_columns:
+            connection.execute(
+                "ALTER TABLE strategy_order_reservations ADD COLUMN quantity "
+                "TEXT NOT NULL DEFAULT '0'"
+            )
         connection.execute(
-            "ALTER TABLE strategy_order_reservations ADD COLUMN quantity TEXT NOT NULL DEFAULT '0'"
+            "CREATE INDEX IF NOT EXISTS idx_strategy_reservation_account "
+            "ON strategy_order_reservations(owner,account_key,asset)"
         )
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_strategy_reservation_account "
-        "ON strategy_order_reservations(owner,account_key,asset)"
-    )
-    return connection
+        yield connection
 
 
 def get_order(connection, identifier, user):

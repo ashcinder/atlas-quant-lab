@@ -54,7 +54,7 @@ Atlas 原有单标的、组合回测、研究任务、策略构建器、历史�
 | `backend/app/main.py` | 挂载账本 API、原量化 API 统一鉴权、请求体限制、后台服务生命周期、生产静态页面 |
 | `backend/app/storage.py`、`research.py`、`workspace.py` | 原量化存储按用户隔离；策略模板主键改为用户与模板 ID 组合，允许不同用户同名模板 |
 | `backend/tests/`、`frontend/tests/`、`frontend/src/storage.test.ts` | 原始账本回归、跨语言对照、API安全/隔离/并发、数据库兼容与用户偏好测试 |
-| `Dockerfile`、`compose.yaml`、`.dockerignore`、`.env.example`、`scripts/dev.sh` | 单服务生产构建、持久数据卷、环境配置和本地双服务启动脚本 |
+| `deploy/backend.Dockerfile`、`deploy/frontend.Dockerfile`、`compose.yaml`、`.dockerignore`、`.env.example`、`scripts/dev.sh` | API/Web 双镜像构建、持久数据卷、环境配置和本地双服务启动脚本 |
 | `README.md`、`docs/ARCHITECTURE.md`、本文 | 功能、启动、部署和变更记录 |
 
 旧 Atlas 无用户数据的数据库表会兼容增加 `owner_id`，旧记录保留为 `local` 归属，不自动归给任何新注册用户，避免意外暴露。若将来需要取回这些旧记录，应另行做明确的归属迁移。

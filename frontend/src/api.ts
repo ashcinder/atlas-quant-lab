@@ -46,6 +46,9 @@ function markChartFallback(data: MarketData): MarketData {
     has_gap: false, used_as_fallback: true } }
 }
 
+// Probe (20s), bundle (60s), worker (600s) and response transfer. Proxies allow 750s.
+const nativeTimeoutMs = 720_000
+
 export const api = {
   getHealth(signal?: AbortSignal) {
     return request<{ status: string; name: string; version: string }>('/health', { signal }, 8_000)
@@ -149,15 +152,15 @@ export const api = {
       const plan = payload.portable_plan as { targets_gzip?: string } | undefined
       const background = plan?.targets_gzip || (payload.backtest_engine === 'vnpy' && payload.asset_class === 'crypto'
         && (payload.interval === '1m' || payload.interval === '5m'))
-      if (!background) return request<BacktestResult>('/backtests/native', options, 660_000)
+      if (!background) return request<BacktestResult>('/backtests/native', options, nativeTimeoutMs)
       const { job_id } = await request<{job_id: string}>('/backtests/native-jobs', options)
-      const deadline = Date.now() + 660_000
+      const deadline = Date.now() + nativeTimeoutMs
       while (Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 3000))
         signal?.throwIfAborted()
         try {
           const job = await request<{status: 'running' | 'completed' | 'failed'; result?: BacktestResult; error?: string}>(
-            `/backtests/native-jobs/${encodeURIComponent(job_id)}`, { signal }, 30_000)
+            `/backtests/native-jobs/${encodeURIComponent(job_id)}`, { signal }, 120_000)
           if (job.status === 'completed' && job.result) return job.result
           if (job.status === 'failed') throw new Error(job.error || '后台回测失败')
         } catch (error) {

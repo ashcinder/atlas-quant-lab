@@ -18,7 +18,7 @@ Atlas Quant Lab 采用一个仓库管理前端、后端和策略开发工具链�
 | `.artifacts/` | 本地构建/验收记录、截图及可能含敏感信息的临时材料 | 否 | 不提交Git；先辨认私有输入/证据/备份，不能整目录当缓存清理 |
 | `output/playwright/` | 工作空间重构的浏览器视觉验收截图 | 否 | 本地生成，不提交 Git |
 
-根目录README是统一入口；`compose.yaml`为基础源码栈，`compose.release.yaml`为固定镜像，`compose.chain.yaml`扩展完整测试链。`.env.example`、`.env.lab.example`及`.env.chain.lab.example`为无凭据模板。构建应使用经审查的干净源码目录并单独放入审核制品；Git忽略不等于Docker上下文排除，不要将含私人数据的工作区发送给构建器。根Dockerfile及旧单镜像构建脚本保留但未维护，`deploy/run.sh` 已停用。
+根目录README是统一入口；`compose.yaml`为基础源码栈，`compose.release.yaml`为固定镜像，`compose.chain.yaml`扩展完整测试链。`.env.example`、`.env.lab.example`及`.env.chain.lab.example`为无凭据模板。构建应使用经审查的干净源码目录并单独放入审核制品；Git忽略不等于Docker上下文排除，不要将含私人数据的工作区发送给构建器。API/Web 统一由 `compose.yaml` 指向 `deploy/backend.Dockerfile` 和 `deploy/frontend.Dockerfile`，发布构建使用 `bash deploy/release/build-images.sh`，`deploy/run.sh` 已停用。
 
 ## `backend/`
 

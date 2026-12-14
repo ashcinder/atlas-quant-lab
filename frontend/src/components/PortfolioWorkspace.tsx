@@ -8,6 +8,7 @@ import type { Asset, BaseCurrency, DataSource, Interval, PortfolioResult, Strate
 import { PortfolioParametersPanel } from './PortfolioParametersPanel'
 
 interface Props {
+  active?: boolean
   catalog: Asset[]
   strategies: Strategy[]
   interval: Interval
@@ -240,6 +241,9 @@ export function PortfolioWorkspace(props: Props) {
   }
   const totalWeight = activeSelected.reduce((sum, item) => sum + item.weight, 0)
   const minimumMaxAssetWeight = (1 - cashBuffer) / Math.max(activeSelected.length, 1)
+
+  // Keep the allocation and run ownership, release the idle form and its children.
+  if (props.active === false && !assetPickerOpen) return null
 
   return (
     <div className="portfolio-workspace">
