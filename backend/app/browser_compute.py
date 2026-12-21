@@ -14,7 +14,7 @@ from app.compute_mode import browser_compute_enabled
 from app.evaluation import build_evaluation
 from app.lab_strategies import require_lab_owner, single_run_snapshot
 from app.storage import DeletedLabComparison
-from app.models import BacktestResult, PortfolioResult, ResearchResult
+from app.models import BacktestResult, PortfolioBacktestRequest, PortfolioResult, ResearchResult
 
 
 def safe_program(value):
@@ -73,6 +73,8 @@ class BrowserRunInput(BaseModel):
     @model_validator(mode="after")
     def report_only(self):
         forbidden = {"proof_status", "verified", "verification_claims", "compute", "execution_location", "zk_proof_id", "receipt", "owner_id", "evidence"}
+        if self.mode == "portfolio":
+            PortfolioBacktestRequest.model_validate(self.request)
         if forbidden.intersection(self.result) or forbidden.intersection(self.request):
             raise ValueError("浏览器结果不能提交证明状态、身份或执行来源")
         return self

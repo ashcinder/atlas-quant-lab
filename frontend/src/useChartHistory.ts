@@ -19,15 +19,19 @@ function merge(older: Bar[], current: Bar[]) {
 export function useChartHistory(bars: Bar[], datasetKey: string, fetchHistory?: LoadChartHistory, enabled = true) {
   const [history, setHistory] = useState<History>({ key: '', bars: [], status: 'idle' })
   const inFlight = useRef<AbortController | null>(null)
+  // A second gesture may still use the previous render's cursor after the request resolves.
+  const completedBefore = useRef<number | null>(null)
   const current = history.key === datasetKey ? history : undefined
   const combined = useMemo(() => merge(history.key === datasetKey ? history.bars : [], bars), [bars, datasetKey, history.key, history.bars])
   useEffect(() => () => {
+    completedBefore.current = null
     inFlight.current?.abort()
     inFlight.current = null
   }, [datasetKey, enabled])
   const load = useCallback(async (retry = false) => {
     if (!enabled || !fetchHistory || !combined.length || inFlight.current || current?.status === 'end' || (current?.status === 'error' && !retry)) return
     const before = combined[0].time
+    if (completedBefore.current === before) return
     const controller = new AbortController()
     inFlight.current = controller
     setHistory({ key: datasetKey, bars: current?.bars ?? [], status: 'loading' })
@@ -38,6 +42,7 @@ export function useChartHistory(bars: Bar[], datasetKey: string, fetchHistory?: 
       const page = await fetchHistory(before, controller.signal)
       if (controller.signal.aborted) return
       const older = page.filter(bar => Number.isFinite(bar.time) && bar.time < before)
+      completedBefore.current = before
       setHistory({ key: datasetKey, bars: merge(combined, older), status: older.length ? 'idle' : 'end' })
     } catch (reason) {
       if (controller.signal.aborted) return

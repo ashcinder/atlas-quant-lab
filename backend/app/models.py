@@ -302,6 +302,10 @@ class PortfolioBacktestRequest(BaseModel):
         symbols = [asset.symbol for asset in self.assets]
         if len(set(symbols)) != len(symbols):
             raise ValueError("组合不能包含重复标的")
+        if self.strategy_id == "all_weather":
+            weights = [item.weight for item in self.assets if item.weight is not None]
+            if weights and (len(weights) != len(self.assets) or abs(sum(weights) - 1) > 1e-9):
+                raise ValueError("请填写全部目标权重，合计必须为 100%")
         investable = 1 - self.cash_buffer
         if self.max_asset_weight * len(self.assets) + 1e-12 < investable:
             raise ValueError("max_asset_weight is too low for the selected asset count")

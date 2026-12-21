@@ -83,7 +83,7 @@ def validate_native(r):
         raise ValueError('vn.py A股请选择自动或Hugging Face来源')
 
 
-def normalize(r, raw, source, note, frame=None, account=None):
+def normalize(r, raw, source, note, frame=None, account=None, *, full_report=False):
     if frame is None:
         bars, snapshots = raw['bars'], raw['snapshots']
         if len(bars) < 40 or len(bars) != len(snapshots):
@@ -106,7 +106,7 @@ def normalize(r, raw, source, note, frame=None, account=None):
     metrics,warnings = calculate_metrics(equity,benchmark,fills,exposure,r.interval,r.asset_class,r.initial_capital,exchange=find_asset(r.symbol,r.asset_class).exchange)
     regimes=regime_metrics(equity,research_close,r.interval,r.asset_class,exchange=find_asset(r.symbol,r.asset_class).exchange)
     dd=drawdown_series(equity)
-    long = len(frame) > LONG_REPORT_THRESHOLD
+    long = len(frame) > LONG_REPORT_THRESHOLD and not full_report
     chart = frame.tail(3200) if long else frame
     positions = np.linspace(0, len(frame)-1, REPORT_POINTS, dtype=int) if long else range(len(frame))
     selected_fills = enumerate(fills)
@@ -129,7 +129,7 @@ def normalize(r, raw, source, note, frame=None, account=None):
         warnings=[f'实际执行框架：{r.backtest_engine} {raw["version"]}；未生成当前引擎的 Proof。',*raw['warnings'],*warnings])
 
 
-def execute_worker(r, payload, source, note, frame=None, account_path=None):
+def execute_worker(r, payload, source, note, frame=None, account_path=None, *, full_report=False):
     try:
         process=subprocess.run([str(PYTHON),str(WORKER)],input=json.dumps(payload),text=True,capture_output=True,timeout=NATIVE_TIMEOUT,cwd=DATA_DIR)
     except subprocess.TimeoutExpired: raise ValueError('外部引擎运行超过600秒，请缩短区间') from None
@@ -138,10 +138,10 @@ def execute_worker(r, payload, source, note, frame=None, account_path=None):
     except ValueError: raise ValueError('原生引擎没有返回有效结果，请检查引擎环境') from None
     if process.returncode or raw.get('error'): raise ValueError(f'{r.backtest_engine} 执行失败：{str(raw.get("error","未知错误"))[:500]}')
     account = np.load(account_path, mmap_mode='r') if account_path else None
-    return normalize(r,raw,source,note,frame,account)
+    return normalize(r,raw,source,note,frame,account,full_report=full_report)
 
 
-def run_long_vnpy(r, frame, dataset_id, payload, source, note):
+def run_long_vnpy(r, frame, dataset_id, payload, source, note, *, full_report=False):
     from app.backtest.strategy_plan import portable_targets, validate_plan_market
 
     stamps = frame.index.as_unit('s').asi8
@@ -160,7 +160,7 @@ def run_long_vnpy(r, frame, dataset_id, payload, source, note):
             np.save(targets_path, targets)
             payload['targets_path'] = str(targets_path)
             payload['request']['portable_plan'] = None
-        return execute_worker(r, payload, source, note, frame, account_path)
+        return execute_worker(r, payload, source, note, frame, account_path, full_report=full_report)
 
 
 def load_bundle_bars(payload):
@@ -195,7 +195,8 @@ def load_bundle_bars(payload):
     return bars
 
 
-def run_native(r, publications):
+def run_native(r, publications, *, full_report=False):
+    # Full ledgers are for offline reconciliation only, never an HTTP request field.
     validate_native(r)
     if r.execution_pipeline:
         p=r.execution_pipeline
@@ -244,7 +245,7 @@ def run_native(r, publications):
         if (r.data_source == 'huggingface' and bundle.source != 'hf-ohlcv') or bundle.source == 'hf-unverified': raise ValueError('请先重新发布规范化的Hugging Face数据')
         source,note=bundle.source,f'{bundle.source_note or ""} dataset_id={manifest["dataset_id"]}'
         if long_vnpy and len(bundle.frame) > LONG_REPORT_THRESHOLD:
-            return run_long_vnpy(r, bundle.frame, manifest['dataset_id'], payload, source, note)
+            return run_long_vnpy(r, bundle.frame, manifest['dataset_id'], payload, source, note, full_report=full_report)
         payload['bars']=[b.model_dump() for b in serialize_bars(bundle.frame)]
         if r.data_source == 'huggingface':
             daily=publications.lookup({**r.model_dump(mode='json',exclude={'base_currency'}), 'interval':'1d', 'adjustment':'raw'})
@@ -264,7 +265,7 @@ def run_native(r, publications):
         from app.backtest.strategy_plan import prepare_plan
         plan=prepare_plan(r,payload['bars'],manifest['dataset_id'])
         if plan is not None: payload['prepared_strategy']=plan
-    return execute_worker(r, payload, source, note)
+    return execute_worker(r, payload, source, note, full_report=full_report)
 
 
 class NativeJobs(CachedJobs):

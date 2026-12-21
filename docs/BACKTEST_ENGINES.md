@@ -24,6 +24,26 @@ backend/.engine-venv/bin/rqalpha download-bundle -d backend/.data/rqalpha
 
 接口：GET /api/v1/backtest-engines 返回就绪状态；POST /api/v1/backtests/native 接收普通 BacktestRequest 加 backtest_engine=vnpy/rqalpha。接口受原有登录、同源校验与计算并发限制约束。执行器只运行仓库内的可信目标仓位适配代码，不执行请求中的 Python；通用Python由浏览器隔离的WebAssembly CPython运行，生成绑定源码哈希、行情版本、区间和数量的有限仓位向量。
 
+## Docker 中启用原生回测（可选）
+
+默认 API 镜像包含 worker 源码。原生框架和行情包单独挂载，不进入镜像。在源码目录执行以下命令检查配置，启动时在原有 Compose 文件列表末尾加入 `-f compose.engines.yaml`，保留当前部署所需的其他参数。
+
+```bash
+export ATLAS_LINUX_ENGINE_DIR=/absolute/path/to/linux-amd64-engine
+export ATLAS_RQALPHA_BUNDLE=/absolute/path/to/bundle
+docker compose -f compose.yaml -f compose.browser.yaml -f compose.engines.yaml config --quiet
+```
+
+引擎目录以只读方式挂载到 `/opt/eng`，需提供可执行文件 `engine`，使用 **Linux amd64** Python 3.13 和上面的锁定依赖。macOS 虚拟环境不能直接使用。例如在相同架构 Linux 上按容器内路径安装可独立运行的 Python 到 `/opt/eng/python`，用该解释器安装依赖，入口脚本如下。应用用户需要有读取和执行权限。
+
+```sh
+#!/bin/sh
+export HOME=/tmp MPLCONFIGDIR=/tmp/matplotlib
+exec /opt/eng/python/bin/python3.13 "$@"
+```
+
+bundle 目录只读挂载到 `/opt/bundle`。登录后检查框架接口与实际回测。使用本地 A 股 bundle 时选择日线、自动数据源并指定日期。Hugging Face 是独立数据源，需要另行发布行情。
+
 ## 统一研究口径（2026-11-13）
 
 单标的选择Hugging Face后，网页默认选择“统一研究口径（三框架对账）”，也可切回“框架默认口径（保留原生规则）”。请求字段 `execution_model=unified/native`；老请求/老结果默认native，结果保存 `execution_model` 与 `execution_contract`，历史记录不会把两种口径混为一谈。统一口径支持内置策略及过滤参数、自定义条件、受限Python和通用Python；仍拒绝未解析的订阅策略和逐步AI审核。
@@ -32,7 +52,9 @@ backend/.engine-venv/bin/rqalpha download-bundle -d backend/.data/rqalpha
 
 宁德时代完整历史的7周期×3框架，共21组逐根、逐笔对账通过。1分钟每个框架均为475,251根，不再截取10万根；其余周期同样使用全部可用历史。逐根净值、持仓比例及每笔时间、方向、价格、数量、手续费、现金、持仓和已实现损益均核对（允许1e-6元/1e-10相对数值误差）。全量报告：`backend/.data/cn-tech/huggingface/catl-unified-20261113/audit.json`。这属于软件一致性验收，不是策略有效性或真实股票执行准确性的证明。
 
-长历史仍保留每根K线、账户观察和全部成交。技术指标使用全部历史计算，但仅序列化最后3000个点，避免几十万个bar生成数百万指标对象；没有截短交易/收益计算。原生请求上限100万根、进程600秒、前端等待660秒，账号与全局并发限制保持有效。
+在 backend 目录运行 `.venv/bin/python -m app.data.audit_unified_catl` 可逐根对账。加上 `--native-full-baseline` 会额外跑 vn.py 和 RQAlpha 的 1 分钟原生账户。离线对账使用完整行情、净值和成交，并核对报告中的总根数及成交总数。
+
+网页超过 10 万根时，绩效仍按全部输入计算，报告显示最近 3,200 根 K 线、含首尾的 6,000 个净值点，技术指标最多显示 3,000 个点。超过 12,000 笔成交时展示首笔和最近 12,000 笔。不要用这些展示明细的长度判断回测是否截断，请查看 `bar_count` 和 `metrics.trade_count`。
 
 ## 框架默认口径（native）
 

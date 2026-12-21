@@ -958,7 +958,7 @@ export const STRATEGIES:Strategy[] = [
     "id": "sixty_forty",
     "name": "60/40再平衡",
     "category": "组合配置",
-    "description": "股票60%、债券40%的经典再平衡基准。",
+    "description": "默认 SPY 60%、TLT 40%。自定义组合按顺序分配，首项占目标比例，其余平分余额。",
     "suitable_for": "长期基准比较",
     "risk_level": "中",
     "parameters": [
@@ -967,9 +967,9 @@ export const STRATEGIES:Strategy[] = [
         "maximum": 0.9,
         "step": 0.05,
         "options": null,
-        "help": "第一项权益资产的目标权重，余下权重由其他资产分配",
+        "help": "按组合顺序分配，剩余权重由其余标的均分",
         "key": "equity_target",
-        "label": "权益资产目标",
+        "label": "首项资产目标",
         "kind": "number",
         "default": 0.6
       },

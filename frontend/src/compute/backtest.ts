@@ -113,7 +113,7 @@ export async function runBacktest(request:Record<string,unknown>,market:MarketIn
  if(market.source==='demo')warnings.unshift('当前使用明确标记的演示数据，结果不能用于真实投资判断。')
  checkCancelled(context);context?.progress?.(1,'回测完成')
  const details=context?.includeDetails!==false
- const long = bars.length > LONG_BACKTEST_BARS
+ const long = bars.length > LONG_BACKTEST_BARS && !context?.fullReport
  const reportBars = long ? bars.slice(-3200) : bars
  const reportIndices = long ? Array.from({length:REPORT_POINTS}, (_, i) => Math.floor(i*(bars.length-1)/(REPORT_POINTS-1))) : bars.keys()
  const equity = details ? Array.from(reportIndices, i => ({

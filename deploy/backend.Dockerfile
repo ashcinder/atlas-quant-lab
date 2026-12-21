@@ -5,11 +5,13 @@ RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM python:3.14.7-slim-bookworm AS wheels
 WORKDIR /build
-RUN sed -i 's|http://deb.debian.org|https://mirrors.cloud.tencent.com|g' /etc/apt/sources.list.d/debian.sources \
+ARG DEBIAN_MIRROR=https://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|$DEBIAN_MIRROR|g" /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.lock ./requirements.lock
-RUN pip wheel --index-url https://mirrors.cloud.tencent.com/pypi/simple --no-cache-dir --wheel-dir /wheels -r requirements.lock
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN --mount=type=cache,target=/root/.cache/pip pip wheel --index-url "$PIP_INDEX_URL" --timeout 90 --wheel-dir /wheels -r requirements.lock
 
 FROM python:3.14.7-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -18,7 +20,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OPENBLAS_NUM_THREADS=1 \
     OMP_NUM_THREADS=1
 WORKDIR /app/backend
-RUN sed -i 's|http://deb.debian.org|https://mirrors.cloud.tencent.com|g' /etc/apt/sources.list.d/debian.sources \
+ARG DEBIAN_MIRROR=https://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|$DEBIAN_MIRROR|g" /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends openssl libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=wheels /wheels /wheels
@@ -34,6 +37,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.l
     && chown atlas:atlas /app/backend/.data \
     && chmod 700 /app/backend/.data
 COPY backend/app ./app
+COPY backend/engine_workers ./engine_workers
 COPY --from=relay /usr/local/bin/node /usr/local/bin/node
 COPY --from=relay /app/contracts/node_modules /app/contracts/node_modules
 COPY contracts/scripts/decode-transaction.mjs /app/contracts/scripts/decode-transaction.mjs

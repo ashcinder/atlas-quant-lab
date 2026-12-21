@@ -7,12 +7,12 @@ import { test, expect, login, fixturePath } from './helpers'
 test('MARKET-04 chart zoom, drag, replay trades, resume and exhausted history', async ({ page, account }) => {
   await login(page, account)
   const chart = page.locator('.chart-workspace')
-  const history = chart.getByLabel('已加载K线范围')
-  await expect(history).toContainText(/\d{3,} 根/)
+  const total = chart.locator('.replay-status em')
   const canvas = chart.locator('.chart-canvas canvas').first()
   await expect(canvas).toBeVisible()
   const area = (await canvas.boundingBox())!
   const timeAxis = chart.getByLabel('当前可见K线时间范围')
+  await expect(timeAxis).toContainText(/\d{4}/)
   const beforeZoom = await timeAxis.innerText()
   await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
   await page.mouse.wheel(0, -480)
@@ -26,6 +26,7 @@ test('MARKET-04 chart zoom, drag, replay trades, resume and exhausted history', 
   const beforeReplay = await page.request.get('/api/ledger').then(response => response.json())
   await chart.getByRole('button', { name: '回放', exact: true }).click()
   const index = chart.locator('.replay-status b')
+  await expect(total).toHaveText('/ 1000')
   const start = Number(await index.innerText())
   await chart.getByTitle('下一根K线', { exact: true }).click()
   await expect(index).toHaveText(String(start + 1))
@@ -38,23 +39,33 @@ test('MARKET-04 chart zoom, drag, replay trades, resume and exhausted history', 
   await chart.getByTitle('返回实时图表').click()
   await expect(index).toBeHidden()
   await page.reload()
-  await expect(history).toContainText(/\d{3,} 根/)
+  await expect(timeAxis).toContainText(/\d{4}/)
   await chart.getByRole('button', { name: '回放', exact: true }).click()
   await expect(index).toHaveText(String(start + 1))
+  await expect(total).toHaveText('/ 1000')
   await expect(chart.locator('.replay-account strong')).toHaveText(equity)
   const afterReplay = await page.request.get('/api/ledger').then(response => response.json())
   expect(afterReplay.revision).toBe(beforeReplay.revision)
   await chart.getByTitle('返回实时图表').click()
 
-  const count = await history.innerText()
-  const loading = page.waitForRequest(request => {
-    const url = new URL(request.url())
-    return url.pathname.endsWith('/market/manifest') && url.searchParams.has('end')
+  // The isolated provider has exactly 1000 daily bars. Pan to the oldest bar
+  // after leaving replay and verify the chart requests the preceding page.
+  const earlier = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/market/chart') && url.searchParams.has('before')
   })
-  await chart.getByRole('button', { name: '加载更早行情', exact: true }).click()
-  await loading
-  await expect(chart.locator('.chart-history')).toContainText(/更早行情暂不可用|未提供更早行情/)
-  await expect(history).toHaveText(count)
+  const bounds = (await canvas.boundingBox())!
+  await page.mouse.move(bounds.x + bounds.width * .2, bounds.y + bounds.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + bounds.width * .85, bounds.y + bounds.height / 2, { steps: 10 })
+  await page.mouse.up()
+  const response = await earlier
+  expect(response.status()).toBe(200)
+  expect((await response.json()).bars).toEqual([])
+  await expect(chart.locator('.chart-history')).toHaveText('已到该数据源的历史起点')
+  await chart.getByRole('button', { name: '回放', exact: true }).click()
+  await expect(total).toHaveText('/ 1000')
+  await expect(index).toHaveText(String(start + 1))
 })
 
 test('ALERT-02 browser-triggered observation cools down and remains read after reload', async ({ page, account }) => {
@@ -109,20 +120,50 @@ test('MARKET-06 additional published history merges without duplicating overlapp
     const result = await runDocker('docker', ['exec', api, 'python', '/e2e/history-market.py', String(count)])
     return JSON.parse(result.stdout)
   }
+  const chart = page.locator('.chart-workspace')
+  const timeAxis = chart.getByLabel('当前可见K线时间范围')
+  const expectedDate = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10).replaceAll('-', '/')
+  const nextManifest = () => page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/market/manifest') && url.searchParams.get('symbol') === 'BTC-USD'
+      && url.searchParams.get('data_source') === 'yahoo' && url.searchParams.get('interval') === '1d'
+  }).then(response => response.json())
+  const checkTotal = async (count: number) => {
+    await chart.getByRole('button', { name: '回放', exact: true }).click()
+    await expect(chart.locator('.replay-status em')).toHaveText('/ ' + count)
+    if (count === 1000) {
+      await chart.getByRole('button', { name: '买入25%' }).click()
+      await expect(chart.locator('.replay-account em')).not.toHaveText(/^仓位 0(?:\.0+)?$/)
+    }
+    const account = await chart.locator('.replay-account').innerText()
+    const time = await chart.locator('.replay-clock').innerText()
+    const index = Number(await chart.locator('.replay-status b').innerText())
+    await chart.getByTitle('返回实时图表').click()
+    return { time, index, account }
+  }
   try {
-  const current = await publish(1000)
-  await login(page, account)
-  expect(new URL(page.url()).origin).toBe(manifest.origin)
-  const range = page.getByLabel('已加载K线范围', { exact: true })
-  await expect(range).toContainText('1000 根')
-  const expanded = await publish(2000)
-  expect(expanded.end).toBe(current.end)
-  expect(current.start - expanded.start).toBe(1000 * 86400)
-  await page.getByRole('button', { name: '加载更早行情', exact: true }).click()
-  await expect(range).toContainText('2000 根')
-  await page.getByRole('button', { name: '回放', exact: true }).click()
-  await expect(page.locator('.replay-status em')).toHaveText('/ 2000')
-  await page.getByTitle('返回实时图表').click()
+    const current = await publish(1000)
+    await login(page, account)
+    expect(new URL(page.url()).origin).toBe(manifest.origin)
+    const first = nextManifest()
+    await page.getByLabel('行情数据源').selectOption('yahoo')
+    expect(await first).toMatchObject(current)
+    await expect(chart.locator('.source-pill')).toHaveText('yahoo:synthetic-e2e-history')
+    await expect(timeAxis).toContainText(expectedDate(current.start))
+    const cursor = await checkTotal(1000)
+    const expanded = await publish(2000)
+    expect(expanded.end).toBe(current.end)
+    expect(current.start - expanded.start).toBe(1000 * 86400)
+    const canvas = chart.locator('.chart-canvas canvas').first()
+    const bounds = (await canvas.boundingBox())!
+    const earlier = nextManifest()
+    await page.mouse.move(bounds.x + bounds.width * .2, bounds.y + bounds.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + bounds.width * .85, bounds.y + bounds.height / 2, { steps: 10 })
+    await page.mouse.up()
+    expect(await earlier).toMatchObject(expanded)
+    await expect(chart.locator('.chart-history')).toHaveCount(0)
+    expect(await checkTotal(2000)).toEqual({ ...cursor, index: cursor.index + 1000 })
   } finally {
     const restored = await runDocker('docker', ['exec', api, 'python', '/e2e/history-market.py', 'restore'])
     expect(JSON.parse(restored.stdout).restored).toBe(true)

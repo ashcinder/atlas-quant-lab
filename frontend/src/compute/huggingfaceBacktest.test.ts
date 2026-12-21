@@ -24,3 +24,20 @@ it('does not change past fills or equity when later HF prices change', async () 
  const cutoff=tape.bars[60].time
  expect(first.trades.filter(t=>t.time<cutoff)).toEqual(second.trades.filter(t=>t.time<cutoff))
 })
+
+it('keeps every observation for offline reconciliation without changing the browser report', async () => {
+ const tape=market()
+ const first=tape.bars[0]
+ tape.bars=Array.from({length:100001},(_,i)=>({...first,time:first.time+i*60}))
+ const request={strategy_id:'sma_cross',params:{fast:5,slow:20},execution_model:'unified'}
+ const compact=await runBacktest(request,tape)
+ const audit=await runBacktest(request,tape,{fullReport:true})
+ expect(compact.bar_count).toBe(tape.bars.length)
+ expect(compact.bars).toHaveLength(3200)
+ expect(compact.equity).toHaveLength(6000)
+ expect(audit.bars).toHaveLength(tape.bars.length)
+ expect(audit.equity).toHaveLength(tape.bars.length)
+ expect(audit.equity[0]).toEqual(compact.equity[0])
+ expect(audit.equity.at(-1)).toEqual(compact.equity.at(-1))
+ expect(audit.metrics).toEqual(compact.metrics)
+}, 15000)

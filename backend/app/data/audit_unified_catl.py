@@ -59,10 +59,12 @@ def main():
                     if process.returncode:raise ValueError(process.stderr[-2000:])
                     result=json.loads(process.stdout)
                 else:
-                    result=run_native(request.model_copy(update={'backtest_engine':engine}),publication).model_dump(mode='json')
+                    result=run_native(request.model_copy(update={'backtest_engine':engine}),publication,full_report=True).model_dump(mode='json')
                 elapsed=time.perf_counter()-started
                 assert result['execution_model']=='unified' and result['execution_contract']=='research-next-open/v1'
-                assert result['bars']==bars and len(result['equity'])==len(bars)
+                assert result['bar_count']==len(bars) and result['bars']==bars, 'Incomplete or changed OHLCV history'
+                assert len(result['equity'])==len(bars), 'Missing account observations'
+                assert len(result['trades'])==result['metrics']['trade_count'], 'Missing fills'
                 assert len(next(iter(result['indicators'].values())))<=3000
                 assert all(np.isfinite(p['equity']) and p['equity']>0 for p in result['equity'])
                 pd.DataFrame(result['equity']).to_csv(root/f'{key}-equity.csv.gz',index=False,compression='gzip')
@@ -74,7 +76,7 @@ def main():
                 print('PASS',key,'return',result['metrics']['total_return'],'trades',len(result['trades']),'seconds',round(elapsed,2),flush=True)
                 del result
             except Exception as exc:
-                report['failures']=[f for f in report['failures'] if f['key']!=key]+[dict(key=key,error=str(exc))]
+                report['failures']=[f for f in report['failures'] if f['key']!=key]+[dict(key=key,error=str(exc) or type(exc).__name__)]
                 print('FAIL',key,exc,flush=True)
             checkpoint()
         if all(any(c['key']==f'{interval}-{engine}' for c in report['cases']) for engine in ('atlas','vnpy','rqalpha')):
@@ -100,7 +102,7 @@ def main():
             if any(c['engine']==engine for c in report.get('native_full_baseline',[])):continue
             request=BacktestRequest(**query,backtest_engine=engine,execution_model='native',start=frame.index[0],end=frame.index[-1],params={'fast':5,'slow':20},persist=False)
             print('START native-full',engine,len(frame),flush=True);started=time.perf_counter()
-            result=run_native(request,publication).model_dump(mode='json')
+            result=run_native(request,publication,full_report=True).model_dump(mode='json')
             assert len(result['bars'])==len(frame)==len(result['equity'])
             pd.DataFrame(result['equity']).to_csv(root/f'1m-{engine}-native-equity.csv.gz',index=False,compression='gzip')
             pd.DataFrame(result['trades']).to_csv(root/f'1m-{engine}-native-trades.csv.gz',index=False,compression='gzip')

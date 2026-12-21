@@ -4,6 +4,7 @@ import type { ProjectReport } from './compute/pythonProject'
 import { runSavedMulti } from './lab-multi-api'
 import type { LabMultiJob, LabStrategy } from './lab-strategy-types'
 import './components/lab-workbench.css'
+import { defaultPipeline } from './components/executionPipeline'
 import { guardLabHashChange, pushAtlasHash, requestLabNavigation, trackAtlasHistoryEntry } from './lab-navigation'
 import { SubscribedStrategyPicker } from './components/SubscribedStrategyPicker'
 import { retainChartHistory } from './backtestChart'
@@ -28,6 +29,7 @@ import type { Adjustment, Asset, BacktestResult, DataSource, FundamentalsRespons
 
 const PortfolioWorkspace = lazy(() => import('./components/PortfolioWorkspace').then(module => ({ default: module.PortfolioWorkspace })))
 const TradingChart = lazy(() => import('./components/TradingChart').then((module) => ({ default: module.TradingChart })))
+const TemplateStrategyWorkspace = lazy(() => import('./components/TemplateStrategyWorkspace').then(module => ({ default: module.TemplateStrategyWorkspace })))
 const RqAlphaLabWorkspace = lazy(() => import('./components/RqAlphaLabWorkspace').then(module => ({ default: module.RqAlphaLabWorkspace })))
 const QuantJudgeWorkspace = lazy(() => import('./components/QuantJudgeWorkspace').then((module) => ({ default: module.QuantJudgeWorkspace })))
 const SavedStrategyProof = lazy(() => import('./components/SavedStrategyProof').then(module => ({ default: module.SavedStrategyProof })))
@@ -123,7 +125,16 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
   const loading = historyLoading || (mode === 'single' ? marketLoading || singleRunning : mode === 'portfolio' ? portfolioRunning : false)
   const [bootAttempt, setBootAttempt] = useState(0)
   const [bootIssues, setBootIssues] = useState<string[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<Partial<Record<WorkspaceMode, string | null>>>({})
+  const error = errors[mode]
+  const setError = useCallback((message: string | null) => {
+    setErrors(current => ({ ...current, [mode]: message }))
+  }, [mode])
+  const setPortfolioError = useCallback((message: string | null) => {
+    setErrors(current => ({ ...current, portfolio: message }))
+  }, [])
+  const [portfolioInterval, setPortfolioInterval] = useState<Interval>('1d')
+  const [portfolioSource, setPortfolioSource] = useState<DataSource>('auto')
   const [marketError, setMarketError] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [runs, setRuns] = useState<RunSummary[]>([])
@@ -220,7 +231,7 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
     marketRequestRef.current = requestId
     if (!options.silent) {
       setMarketLoading(true)
-      setError(null)
+      setErrors(current => ({ ...current, single: null }))
       setMarketError(null)
     }
     api.getMarket(nextAsset.symbol, nextAsset.asset_class, interval, source, adjustment, {
@@ -241,6 +252,12 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
     })
   }, [preferences.adjustment])
 
+  // Hugging Face only accepts raw prices. Do not carry that forced setting to other feeds.
+  const adjustmentForSource = useCallback((source: DataSource) => {
+    if (source === 'huggingface') return 'raw'
+    return preferences.source === 'huggingface' ? 'auto' : preferences.adjustment
+  }, [preferences.source, preferences.adjustment])
+
   const selectAsset = useCallback((nextAsset: Asset, researchInterval = preferences.interval) => {
     backtestRequestRef.current += 1
     setSingleResult(null)
@@ -256,10 +273,10 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
       || (preferences.source === 'huggingface' && !supportsHuggingFaceHistory(nextAsset, safeInterval))
       ? 'auto' : sourceForAssetClass(preferences.source, nextAsset.asset_class)
     if (source === 'auto' && supportsHuggingFaceHistory(nextAsset, safeInterval)) source = 'huggingface'
-    const next = { ...preferences, symbol: nextAsset.symbol, assetClass: nextAsset.asset_class, interval: safeInterval, source, adjustment: source === 'huggingface' ? 'raw' as const : preferences.adjustment }
+    const next = { ...preferences, symbol: nextAsset.symbol, assetClass: nextAsset.asset_class, interval: safeInterval, source, adjustment: adjustmentForSource(source) }
     setPreferences(next)
     loadMarket(nextAsset, next.interval, next.source, next.adjustment)
-  }, [loadMarket, preferences])
+  }, [adjustmentForSource, loadMarket, preferences])
 
   const loadFundamentals = useCallback((refresh = false) => {
     if (!asset) return
@@ -292,15 +309,15 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
     const source = (preferences.source === 'baostock' && !['5m', '15m', '1h'].includes(interval))
       || (preferences.source === 'huggingface' && !supportsHuggingFaceHistory(asset, interval))
       ? 'auto' : preferences.source
-    const next = { ...preferences, interval, source }
+    const next = { ...preferences, interval, source, adjustment: adjustmentForSource(source) }
     setPreferences(next)
-    if (asset) loadMarket(asset, interval, next.source)
+    if (asset) loadMarket(asset, interval, next.source, next.adjustment)
   }
   const setSource = (source: DataSource) => {
     backtestRequestRef.current += 1
     setSingleResult(null)
     setMarket(null)
-    const next = { ...preferences, source, adjustment: source === 'huggingface' ? 'raw' as const : preferences.adjustment }
+    const next = { ...preferences, source, adjustment: adjustmentForSource(source) }
     setPreferences(next)
     if (mode === 'single' && asset) loadMarket(asset, next.interval, source, next.adjustment)
   }
@@ -528,7 +545,7 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
         setPreferences((current) => ({ ...current, symbol: result.asset.symbol, assetClass: result.asset.asset_class, interval: result.interval, source: sourceForAssetClass(current.source, result.asset.asset_class) }))
       } else {
         const result = await api.getRun<PortfolioResult>(run.id)
-        setPortfolioResult(result); setMode('portfolio')
+        setPortfolioError(null); setPortfolioResult(result); setMode('portfolio')
       }
       setHistoryOpen(false)
     } catch (reason) {
@@ -554,7 +571,11 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
     <div className={`app-shell mode-${mode} ${navigationCollapsed ? 'navigation-is-collapsed' : ''}`} ref={shellRef} style={layoutStyle}>
       <a className="skip-link" href="#workspace-content" onClick={(event) => { event.preventDefault(); document.getElementById('workspace-content')?.focus() }}>跳到工作区</a>
       <WorkspaceNavigation mode={mode} onMode={changeMode} collapsed={navigationCollapsed} onCollapse={() => setNavigationCollapsed((current) => !current)} />
-      <TopBar asset={asset} interval={preferences.interval} source={preferences.source} chartType={chartType} mode={mode} loading={loading} baseCurrency={preferences.baseCurrency} adjustment={preferences.adjustment} onInterval={setInterval} onSource={setSource} onChartType={setChartType} onHistory={() => setHistoryOpen(true)} onRun={run} onBaseCurrency={setBaseCurrency} onAdjustment={setAdjustment} onAlerts={() => setAlertsOpen(true)} onSystemStatus={() => setSystemStatusOpen(true)} unreadAlerts={unreadAlerts} />
+      <TopBar asset={asset}
+        interval={mode === 'portfolio' ? portfolioInterval : preferences.interval}
+        source={mode === 'portfolio' ? portfolioSource : preferences.source} chartType={chartType} mode={mode} loading={loading} baseCurrency={preferences.baseCurrency} adjustment={preferences.adjustment} onInterval={mode === 'portfolio' ? value => { setPortfolioInterval(value); setPortfolioError(null) } : setInterval}
+        onSource={mode === 'portfolio' ? value => { setPortfolioSource(value); setPortfolioError(null) } : setSource}
+        onChartType={setChartType} onHistory={() => setHistoryOpen(true)} onRun={run} onBaseCurrency={setBaseCurrency} onAdjustment={setAdjustment} onAlerts={() => setAlertsOpen(true)} onSystemStatus={() => setSystemStatusOpen(true)} unreadAlerts={unreadAlerts} />
       {mode === 'quantjudge' ? <div className="qj-global-rail"><strong>PRIVACY MODEL</strong><span><b>默认私有</b>源码与参数（公开测试样本除外）</span><span><b>作者控制</b>原始投资决策的公开范围</span><span className="is-public"><b>公开</b>验算收益与证明回执</span></div> : mode === 'research' ? null : <IntegrityRail dataSource={integrity.source} tradeCount={integrity.trades} hasResult={Boolean(activeResult)} warningCount={integrity.warnings} isStale={mode === 'portfolio' ? portfolioResult?.data_source.includes(':stale-cache') : chartIsStale} lastBarTime={mode === 'portfolio' ? undefined : chartLastBarTime} />}
       {error || (mode === 'single' && marketError) || bootIssues.length ? <div className="error-banner" role="alert"><AlertCircle size={15} /><span>{error ?? (mode === 'single' ? marketError : null) ?? `暂时无法加载：${bootIssues.join('、')}。其他已加载功能仍可使用。`}</span>{bootIssues.length ? <button onClick={() => { setError(null); setMarketLoading(true); setBootAttempt((current) => current + 1) }}>重新连接</button> : null}<button onClick={() => setSystemStatusOpen(true)}>系统状态</button><button onClick={() => { setError(null); setMarketError(null); setBootIssues([]) }}>关闭</button></div> : null}
       <div className="workspace-content" id="workspace-content" tabIndex={-1}>
@@ -598,7 +619,7 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
       {visitedModes.includes('portfolio') ? <div className="retained-workspace" hidden={mode !== 'portfolio'} inert={mode !== 'portfolio'}><WorkspaceErrorBoundary>
         <Suspense fallback={<div className="chart-loading">加载投资组合…</div>}>
           <main className="portfolio-mode">
-            <PortfolioWorkspace active={mode === 'portfolio'} catalog={assets} strategies={portfolioStrategies} interval={preferences.interval} source={preferences.source} baseCurrency={preferences.baseCurrency} runSignal={portfolioRunSignal} onLoading={setPortfolioRunning} onResult={acceptPortfolioResult} onError={setError} />
+            <PortfolioWorkspace active={mode === 'portfolio'} catalog={assets} strategies={portfolioStrategies} interval={portfolioInterval} source={portfolioSource} baseCurrency={preferences.baseCurrency} runSignal={portfolioRunSignal} onLoading={setPortfolioRunning} onResult={acceptPortfolioResult} onError={setPortfolioError} />
             <ResultsPanel active={mode === 'portfolio'} result={portfolioResult} loading={portfolioRunning} panelMode="normal" onPanelMode={() => undefined} controls={false} />
           </main>
         </Suspense>
@@ -606,7 +627,18 @@ export default function App({ ownerId = '' }: { ownerId?: string } = {}) {
         {visitedModes.includes('research') ? <section className="retained-workspace trine-strategy-lab" hidden={mode !== 'research'} inert={mode !== 'research'}>
           <WorkspaceErrorBoundary>
             <Suspense fallback={<div className="chart-loading"><LoaderCircle size={20} className="spin" />加载策略实验室…</div>}>
-              <div className="trine-lab-pane"><RqAlphaLabWorkspace ownerId={ownerId} assets={assets} active={mode === 'research'} onRunSaved={refreshRunHistory} defaults={{
+              <div className="trine-lab-pane"><RqAlphaLabWorkspace ownerId={ownerId} assets={assets} active={mode === 'research'} onRunSaved={refreshRunHistory}
+                templateEditor={<TemplateStrategyWorkspace key={ownerId} storageKey={`atlas:template-presets:user:${ownerId}`}
+                  strategies={singleStrategies} disabled={singleRunning}
+                  pipeline={{ ...defaultPipeline(), commission_rate: commission, slippage_rate: slippage, max_position: maxPosition, max_participation_rate: maxParticipation }}
+                  onApplyTemplate={(id, values) => {
+                    chooseSavedStrategy(null)
+                    setReleaseId('')
+                    setStrategyId(id)
+                    setParams(values)
+                    changeMode('single')
+                  }} />}
+                defaults={{
                   symbol: asset?.symbol ?? preferences.symbol, asset_class: asset?.asset_class ?? preferences.assetClass,
                   interval: preferences.interval, data_source: preferences.source === 'baostock' ? 'auto' : preferences.source,
                   adjustment: preferences.adjustment, start: null, end: null, initial_capital: capital,

@@ -30,6 +30,11 @@ const percentParameters = new Set([
   'rebalance_band', 'min_trade_rate', 'covariance_shrinkage', 'equity_target',
 ])
 
+// Discard binary rounding noise when converting a stored fraction back to a percentage.
+function percentValue(fraction: number) {
+  return Number((fraction * 100).toPrecision(14))
+}
+
 function riskClass(risk?: Strategy['risk_level']) {
   return risk === '低' ? 'low' : risk === '中' ? 'medium' : 'high'
 }
@@ -51,17 +56,17 @@ export function PortfolioParametersPanel(props: Props) {
     <div className="form-section">
       <h3>资金与成本</h3>
       <label className="field-row"><span>初始资金 <small>{props.baseCurrency}</small></span><input type="number" min={1000} step={10000} value={props.capital} onChange={(event) => props.onCapital(Number(event.target.value))} /></label>
-      <label className="field-row"><span>手续费率</span><div className="input-suffix"><input type="number" min={0} max={10} step={0.01} value={props.commission * 100} onChange={(event) => props.onCommission(Number(event.target.value) / 100)} /><em>%</em></div></label>
-      <label className="field-row"><span>滑点率</span><div className="input-suffix"><input type="number" min={0} max={10} step={0.01} value={props.slippage * 100} onChange={(event) => props.onSlippage(Number(event.target.value) / 100)} /><em>%</em></div></label>
-      <label className="field-row"><span>买卖价差</span><div className="input-suffix"><input type="number" min={0} max={10} step={0.01} value={props.spread * 100} onChange={(event) => props.onSpread(Number(event.target.value) / 100)} /><em>%</em></div></label>
+      <label className="field-row"><span>手续费率</span><div className="input-suffix"><input type="number" min={0} max={10} step={0.01} value={percentValue(props.commission)} onChange={(event) => props.onCommission(Number(event.target.value) / 100)} /><em>%</em></div></label>
+      <label className="field-row"><span>滑点率</span><div className="input-suffix"><input type="number" min={0} max={10} step={0.01} value={percentValue(props.slippage)} onChange={(event) => props.onSlippage(Number(event.target.value) / 100)} /><em>%</em></div></label>
+      <label className="field-row"><span>买卖价差</span><div className="input-suffix"><input type="number" min={0} max={10} step={0.01} value={percentValue(props.spread)} onChange={(event) => props.onSpread(Number(event.target.value) / 100)} /><em>%</em></div></label>
     </div>
 
     <div className="form-section">
       <h3>再平衡与风控</h3>
       <label className="field-stack"><span>再平衡频率</span><select value={props.rebalance} onChange={(event) => props.onRebalance(event.target.value)}><option value="monthly">每月</option><option value="quarterly">每季度</option><option value="yearly">每年</option></select></label>
-      <label className="field-row"><span>现金缓冲</span><div className="input-suffix"><input type="number" min={0} max={49} step={1} value={props.cashBuffer * 100} onChange={(event) => props.onCashBuffer(Number(event.target.value) / 100)} /><em>%</em></div></label>
-      <label className="field-row"><span>单资产上限</span><div className="input-suffix"><input type="number" min={props.minimumMaxAssetWeight * 100} max={100} step={1} value={props.maxAssetWeight * 100} onChange={(event) => props.onMaxAssetWeight(Number(event.target.value) / 100)} /><em>%</em></div></label>
-      <label className="field-row"><span>目标年化波动 <small>0=关闭</small></span><div className="input-suffix"><input type="number" min={0} max={100} step={1} value={props.volatilityTarget * 100} onChange={(event) => props.onVolatilityTarget(Number(event.target.value) / 100)} /><em>%</em></div></label>
+      <label className="field-row"><span>现金缓冲</span><div className="input-suffix"><input type="number" min={0} max={49} step={1} value={percentValue(props.cashBuffer)} onChange={(event) => props.onCashBuffer(Number(event.target.value) / 100)} /><em>%</em></div></label>
+      <label className="field-row"><span>单资产上限</span><div className="input-suffix"><input type="number" min={percentValue(props.minimumMaxAssetWeight)} max={100} step={1} value={percentValue(props.maxAssetWeight)} onChange={(event) => props.onMaxAssetWeight(Number(event.target.value) / 100)} /><em>%</em></div></label>
+      <label className="field-row"><span>目标年化波动 <small>0=关闭</small></span><div className="input-suffix"><input type="number" min={0} max={100} step={1} value={percentValue(props.volatilityTarget)} onChange={(event) => props.onVolatilityTarget(Number(event.target.value) / 100)} /><em>%</em></div></label>
     </div>
 
     <div className="form-section portfolio-strategy-params">
@@ -69,10 +74,10 @@ export function PortfolioParametersPanel(props: Props) {
       {strategy?.parameters.map((parameter) => {
         const isPercent = percentParameters.has(parameter.key)
         const raw = props.values[parameter.key] ?? parameter.default
-        const value = isPercent ? Number(raw) * 100 : raw
-        const minimum = parameter.minimum == null ? undefined : isPercent ? parameter.minimum * 100 : parameter.minimum
-        const maximum = parameter.maximum == null ? undefined : isPercent ? parameter.maximum * 100 : parameter.maximum
-        const step = parameter.step == null ? undefined : isPercent ? parameter.step * 100 : parameter.step
+        const value = isPercent ? percentValue(Number(raw)) : raw
+        const minimum = parameter.minimum == null ? undefined : isPercent ? percentValue(parameter.minimum) : parameter.minimum
+        const maximum = parameter.maximum == null ? undefined : isPercent ? percentValue(parameter.maximum) : parameter.maximum
+        const step = parameter.step == null ? undefined : isPercent ? percentValue(parameter.step) : parameter.step
         return <label className="field-stack" key={parameter.key}>
           <span>{parameter.label}{parameter.help ? <i title={parameter.help}>?</i> : null}</span>
           {parameter.kind === 'boolean' ? <input type="checkbox" checked={Boolean(raw)} onChange={(event) => props.onValue(parameter.key, event.target.checked)} />

@@ -44,6 +44,16 @@ def max_drawdown_duration(drawdown: pd.Series) -> int:
     return longest
 
 
+def _compound_growth(growth: float, exponent: float) -> float:
+    # A short intraday sample can imply an annual rate beyond float range.
+    if growth <= 0:
+        return math.nan
+    try:
+        return math.pow(growth, exponent) - 1
+    except OverflowError:
+        return math.nan
+
+
 def calculate_metrics(
     equity: pd.Series,
     benchmark: pd.Series,
@@ -61,11 +71,7 @@ def calculate_metrics(
     periods = max(len(returns), 1)
     total_return = equity.iloc[-1] / initial_capital - 1
     years = periods / factor
-    cagr = (
-        (equity.iloc[-1] / initial_capital) ** (1 / years) - 1
-        if years > 0 and equity.iloc[-1] > 0
-        else np.nan
-    )
+    cagr = _compound_growth(float(equity.iloc[-1] / initial_capital), 1 / years)
     annual_volatility = returns.std(ddof=1) * math.sqrt(factor) if len(returns) > 1 else 0.0
     annual_return = returns.mean() * factor if len(returns) else 0.0
     sharpe = annual_return / annual_volatility if annual_volatility > 0 else np.nan
@@ -137,6 +143,8 @@ def calculate_metrics(
         "return_p_value": safe_float(p_value),
     }
     warnings: list[str] = []
+    if equity.iloc[-1] > 0 and not math.isfinite(cagr):
+        warnings.append("年化复合收益超出可表示范围，已留空。请扩大回测区间。")
     if len(sell_trades) < 30:
         warnings.append(f"完整交易仅 {len(sell_trades)} 笔，少于30笔，统计结论可信度有限。")
     if sharpe is not None and np.isfinite(sharpe) and abs(sharpe) > 3:
@@ -167,9 +175,7 @@ def _annualized_compound_return(values: pd.Series, factor: float) -> float | Non
     if values.empty:
         return None
     growth = float((1 + values).prod())
-    if growth <= 0:
-        return None
-    return safe_float(growth ** (factor / len(values)) - 1)
+    return safe_float(_compound_growth(growth, factor / len(values)))
 
 
 def regime_metrics(

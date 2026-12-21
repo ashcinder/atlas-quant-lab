@@ -170,6 +170,10 @@ def test_native_api_requires_auth_and_persists_engine(monkeypatch):
         assert replay.status_code == 200, replay.text
         replayed = replay.json()
         assert replayed['bar_count'] == len(frame)
+        assert len(replayed['equity']) == 40
+        audit = run_native(BacktestRequest(**payload, persist=False), market_publications, full_report=True)
+        assert len(audit.equity) == audit.bar_count == len(frame)
+        assert audit.metrics == replayed['metrics']
         assert replayed['metrics'] == result['metrics']
         assert replayed['trades'] == result['trades']
         assert replayed['equity'][0] == result['equity'][0]

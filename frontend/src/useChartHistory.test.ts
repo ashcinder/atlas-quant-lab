@@ -75,3 +75,15 @@ it('cancels a pending page on replay and can load again after leaving replay', a
   await act(async () => { await result.current.load() })
   expect(result.current.bars.map(row => row.time)).toEqual([2, 3])
 })
+
+it('ignores a second edge gesture after a response but before the chart adopts the new cursor', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce([bar(2)]).mockResolvedValue([])
+  const { result } = renderHook(() => useChartHistory([bar(3)], 'btc', fetch))
+  const atFirstEdge = result.current.load
+  await act(async () => { await atFirstEdge(true); await atFirstEdge(true) })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(result.current.bars.map(row => row.time)).toEqual([2, 3])
+  await act(async () => { await result.current.load(true) })
+  expect(fetch.mock.calls.map(([before]) => before)).toEqual([3, 2])
+  expect(result.current.status).toBe('end')
+})

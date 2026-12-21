@@ -1,6 +1,7 @@
 import type { Bar, Interval, PortfolioResult, Trade } from '../types'
 import { checkCancelled, type ComputeContext, type MarketInput } from './model'
 import { calculateMetrics, drawdownSeries } from './metrics'
+import { manualWeightError } from '../portfolio'
 import { getStrategy, validateParams } from './strategies'
 
 type Weights = Record<string, number>
@@ -182,6 +183,10 @@ export function runPortfolio(request: Record<string, unknown>, markets: MarketIn
   if (!Array.isArray(assets) || assets.length < 2 || assets.length > 12) throw new Error('组合需要2–12个标的')
   const symbols = assets.map(asset => String(asset.symbol).trim().toUpperCase())
   if (symbols.some(symbol => !symbol) || new Set(symbols).size !== symbols.length) throw new Error('组合不能包含重复或空标的')
+  if (strategy.id === 'all_weather' && assets.some(asset => asset.weight != null)) {
+    const error = manualWeightError(assets.map(asset => asset.weight ?? NaN))
+    if (error) throw new Error(error)
+  }
   const selected = symbols.map(symbol => {
     const market = markets.find(item => item.asset.symbol === symbol)
     if (!market) throw new Error(`缺少行情 ${symbol}`)

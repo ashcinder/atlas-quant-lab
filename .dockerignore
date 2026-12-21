@@ -1,6 +1,7 @@
 # Dependencies
 frontend/node_modules
 backend/.venv
+backend/.engine-venv
 node_modules
 
 # Build artifacts

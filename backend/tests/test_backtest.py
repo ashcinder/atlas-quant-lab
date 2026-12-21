@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from app.backtest.engine import run_backtest
-from app.backtest.metrics import classify_regimes
+from app.backtest.metrics import calculate_metrics, classify_regimes, regime_metrics
 from app.backtest.portfolio import run_portfolio_backtest
 from app.catalog import find_asset
 from app.data.providers import DemoProvider
@@ -295,3 +295,35 @@ def test_portfolio_normalizes_symbols_for_explicit_weights():
     assert result.weights == pytest.approx({"SPY": 0.7, "TLT": 0.3})
     with pytest.raises(ValueError, match="标的代码不能为空"):
         PortfolioAssetInput(symbol=" ")
+
+
+@pytest.mark.parametrize("weights", [(0, 0), (0.25, 0.5), (1, 0.2), (0.5, None)])
+def test_manual_portfolio_requires_complete_weights(weights):
+    from app.browser_compute import BrowserRunInput
+
+    request = {"strategy_id": "all_weather", "assets": [
+        {"symbol": "SPY", "weight": weights[0]}, {"symbol": "TLT", "weight": weights[1]},
+    ]}
+    with pytest.raises(ValueError, match="目标权重"):
+        PortfolioBacktestRequest.model_validate(request)
+    with pytest.raises(ValueError, match="目标权重"):
+        BrowserRunInput(mode="portfolio", request=request, result={}, dataset_ids=["example"],
+                        engine_version="browser-ts/v1")
+
+
+def test_extreme_minute_annualization_preserves_actual_returns():
+    equity = pd.Series([100.0] * 200 + [102.0])
+    benchmark = pd.Series([100.0] * 201)
+    sideways = regime_metrics(equity, benchmark, "1m", "crypto")["震荡"]
+    assert sideways["periods"] == 1
+    assert sideways["total_return"] == pytest.approx(0.02)
+    assert sideways["annualized_return"] is None
+    assert sideways["annualized_excess_return"] is None
+    assert sideways["benchmark_annualized_return"] == 0
+
+    metrics, warnings = calculate_metrics(
+        equity.tail(2), benchmark.tail(2), [], pd.Series([1.0, 1.0]), "1m", "crypto", 100.0,
+    )
+    assert metrics["total_return"] == pytest.approx(0.02)
+    assert metrics["cagr"] is None
+    assert any("年化复合收益超出" in warning for warning in warnings)

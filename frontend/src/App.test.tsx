@@ -285,3 +285,14 @@ it('keeps the selected immutable history source when entering the Python workspa
  fireEvent.click(screen.getByRole('button',{name:'策略实验室'}))
  expect(await screen.findByTestId('lab-source')).toHaveProperty('textContent','huggingface')
 })
+
+it('clears the forced raw adjustment when switching from Hugging Face back to automatic quotes', async () => {
+  const stock = { ...aapl, symbol: '300750.SZ', exchange: 'SZSE', name: '宁德时代' }
+  vi.mocked(api.searchAssets).mockResolvedValue([btc, stock])
+  render(<App />)
+  await waitFor(() => expect(screen.getByTestId('chart-bars').textContent).toBe('1'))
+  fireEvent.click(screen.getByRole('button', { name: /300750/ }))
+  expect(api.getMarket).toHaveBeenLastCalledWith('300750.SZ', 'equity', '1d', 'huggingface', 'raw', expect.any(Object))
+  fireEvent.change(screen.getByLabelText('行情数据源'), { target: { value: 'auto' } })
+  expect(api.getMarket).toHaveBeenLastCalledWith('300750.SZ', 'equity', '1d', 'auto', 'auto', expect.any(Object))
+})

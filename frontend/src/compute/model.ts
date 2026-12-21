@@ -35,6 +35,8 @@ export interface ComputeContext {
   cancelled?: () => boolean
   aiReview?: (input: AIReviewInput) => Promise<{ scale: number; status: string }>
   includeDetails?: boolean
+  /** Offline reconciliation needs every bar, account point and fill. */
+  fullReport?: boolean
 }
 export function checkCancelled(context?: ComputeContext): void {
   if (context?.cancelled?.()) throw new Error('计算已取消')

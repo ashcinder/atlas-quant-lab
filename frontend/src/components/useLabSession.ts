@@ -13,6 +13,7 @@ import { message, nativeDraft, type SingleRunSnapshot, type HistoryBatch, snapsh
 
 export interface LabWorkspaceProps {
   typeControl?: ReactNode
+  templateEditor?: ReactNode
   ownerId: string
   assets: Asset[]
   defaults: LabBacktestSettings

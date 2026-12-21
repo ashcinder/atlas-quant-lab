@@ -132,6 +132,19 @@ function marketTime(time?: number) {
   }).format(new Date(time * 1000))
 }
 
+// Trading sessions have gaps. Locate the visible candles without scanning
+// the entire history on every pan or zoom.
+function firstBarAtOrAfter(bars: Bar[], time: number) {
+  let left = 0
+  let right = bars.length
+  while (left < right) {
+    const mid = Math.floor((left + right) / 2)
+    if (bars[mid].time < time) left = mid + 1
+    else right = mid
+  }
+  return left
+}
+
 function rangeTime(time: number, interval: Interval) {
   const date = new Date(time * 1000)
   const day = `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`
@@ -143,7 +156,9 @@ export const TradingChart = memo(function TradingChart({
   notice, sourceDetail, bars: currentBars, indicators, trades, chartType, interval, source, datasetKey, onLoadHistory, lastBarTime, isStale = false,
   showVolume, showMacd, onShowVolume, onShowMacd, highlightStart, highlightEnd,
 }: Props) {
-  const [replayMode, setReplayMode] = useState(false)
+  const [replayDataset, setReplayDataset] = useState<string | null>(null)
+  const replayMode = replayDataset === datasetKey
+  const [missingReplay, setMissingReplay] = useState(false)
   const history = useChartHistory(currentBars, datasetKey, onLoadHistory, !replayMode)
   const bars = history.bars
   const loadHistory = history.load
@@ -207,7 +222,8 @@ export const TradingChart = memo(function TradingChart({
   }))
 
   useEffect(() => {
-    setReplayMode(false)
+    setReplayDataset(null)
+    setMissingReplay(false)
     setReplayPlaying(false)
     setReplayIndex(0)
     setReplayAccount({ cash: 100_000, quantity: 0, trades: [] })
@@ -228,9 +244,9 @@ export const TradingChart = memo(function TradingChart({
   }, [bars.length, replayMode, replayPlaying])
 
   useEffect(() => {
-    if (!replayMode) return
-    localStorage.setItem(userStorageKey(`atlas:replay:v1:${datasetKey}`), JSON.stringify({ replayIndex, replayAccount }))
-  }, [datasetKey, replayAccount, replayIndex, replayMode])
+    if (!replayMode || !Number.isFinite(replayTime)) return
+    localStorage.setItem(userStorageKey(`atlas:replay:v1:${datasetKey}`), JSON.stringify({ replayIndex, replayTime, replayAccount }))
+  }, [datasetKey, replayAccount, replayIndex, replayMode, replayTime])
 
   useEffect(() => {
     const container = containerRef.current
@@ -382,10 +398,12 @@ export const TradingChart = memo(function TradingChart({
       const payloadBars = payloadRef.current.bars
       const start = range ? timeValue(range.from) : payloadBars[0]?.time
       const end = range ? timeValue(range.to) : payloadBars.at(-1)?.time
-      if (start == null || end == null) return
-      if (timeStartRef.current) timeStartRef.current.textContent = rangeTime(start, interval)
-      if (timeMiddleRef.current) timeMiddleRef.current.textContent = rangeTime(Math.round((start + end) / 2), interval)
-      if (timeEndRef.current) timeEndRef.current.textContent = rangeTime(end, interval)
+      const first = start == null ? 0 : firstBarAtOrAfter(payloadBars, start)
+      const last = end == null ? -1 : firstBarAtOrAfter(payloadBars, end + 1) - 1
+      const middle = Math.floor((first + last) / 2)
+      if (timeStartRef.current) timeStartRef.current.textContent = first <= last ? rangeTime(payloadBars[first].time, interval) : ''
+      if (timeMiddleRef.current) timeMiddleRef.current.textContent = first < middle ? rangeTime(payloadBars[middle].time, interval) : ''
+      if (timeEndRef.current) timeEndRef.current.textContent = first < last ? rangeTime(payloadBars[last].time, interval) : ''
     }
     chart.timeScale().subscribeVisibleTimeRangeChange(syncVisibleTime)
     requestAnimationFrame(syncVisibleTime)
@@ -471,13 +489,21 @@ export const TradingChart = memo(function TradingChart({
       return next
     })
   }
-  const startReplay = () => {
+  const startReplay = (restart = false) => {
     if (bars.length < 50) return
     const stored = localStorage.getItem(userStorageKey(`atlas:replay:v1:${datasetKey}`))
-    if (stored) {
+    if (stored && !restart) {
       try {
-        const session = JSON.parse(stored) as { replayIndex: number; replayAccount: ReplayAccount }
-        setReplayIndex(Math.min(Math.max(40, session.replayIndex), bars.length - 1))
+        const session = JSON.parse(stored) as { replayIndex: number; replayTime?: number; replayAccount: ReplayAccount }
+        // Older sessions only have an index. Newly prepended bars move that index.
+        const index = session.replayTime == null
+          ? Math.min(Math.max(40, session.replayIndex), bars.length - 1)
+          : bars.findIndex(bar => bar.time === session.replayTime)
+        if (index < 0) {
+          setMissingReplay(true)
+          return
+        }
+        setReplayIndex(index)
         setReplayAccount(session.replayAccount)
       } catch {
         setReplayIndex(Math.max(40, Math.floor(bars.length * 0.7)))
@@ -486,7 +512,8 @@ export const TradingChart = memo(function TradingChart({
       setReplayIndex(Math.max(40, Math.floor(bars.length * 0.7)))
       setReplayAccount({ cash: 100_000, quantity: 0, trades: [] })
     }
-    setReplayMode(true)
+    setMissingReplay(false)
+    setReplayDataset(datasetKey)
     setReplayPlaying(false)
   }
   const stepReplay = () => setReplayIndex((current) => Math.min(bars.length - 1, current + 1))
@@ -542,13 +569,17 @@ export const TradingChart = memo(function TradingChart({
           {indicatorControls.map((item) => <button key={item.key} aria-pressed={visibleIndicators.has(item.key)} className={visibleIndicators.has(item.key) ? 'is-active' : ''} onClick={() => toggleIndicator(item.key)}>{item.label}</button>)}
           {toolbarIndicators.has('volume') && <button aria-pressed={showVolume} className={`pane-toggle ${showVolume ? 'is-active' : ''}`} onClick={() => onShowVolume(!showVolume)} title={showVolume ? '隐藏成交量窗格' : '显示成交量窗格'}>{showVolume ? <Eye size={11} /> : <EyeOff size={11} />}VOL</button>}
           {toolbarIndicators.has('macd') && <button aria-pressed={showMacd} className={`pane-toggle ${showMacd ? 'is-active' : ''}`} onClick={() => onShowMacd(!showMacd)} title={showMacd ? '隐藏MACD窗格' : '显示MACD窗格'}>{showMacd ? <Eye size={11} /> : <EyeOff size={11} />}MACD</button>}
-          {!replayMode ? <button className="replay-launch" onClick={startReplay} title="从历史时点逐根回放"><RotateCcw size={11} />回放</button> : null}
+          {!replayMode ? <button className="replay-launch" onClick={() => startReplay()} disabled={bars.length < 50} title="从历史时点逐根回放"><RotateCcw size={11} />回放</button> : null}
           <span className={`source-pill ${isDemo ? 'demo' : isStale ? 'stale' : ''}`} title={sourceDescription}>{source ?? '等待数据'}</span>
         </div>
 
       </div>
       {notice}
-      {replayMode ? <div className="replay-toolbar"><span className="replay-status"><i />REPLAY <b>{replayIndex + 1}</b><em>/ {bars.length}</em></span><button onClick={() => setReplayPlaying((value) => !value)} title={replayPlaying ? '暂停' : '播放'}>{replayPlaying ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}</button><button onClick={stepReplay} title="下一根K线"><StepForward size={13} /></button><span className="replay-clock">{rangeTime(latest?.time ?? 0, interval)}</span><span className="replay-account"><small>模拟权益</small><strong>{formatNumber(replayEquity, 2)}</strong><em>仓位 {formatNumber(replayAccount.quantity, 4)}</em></span><button className="paper-buy" onClick={() => placeReplayOrder('buy')}>买入25%</button><button className="paper-sell" onClick={() => placeReplayOrder('sell')}>全部卖出</button><button className="replay-exit" onClick={() => { setReplayMode(false); setReplayPlaying(false) }} title="返回实时图表"><X size={13} /></button></div> : null}
+      {missingReplay ? <div className="chart-history" role="status">
+        <span>上次回放的时间不在当前行情范围内。加载对应行情后再试，或重置模拟账户。</span>
+        <button type="button" onClick={() => startReplay(true)}>重置并重新回放</button>
+      </div> : null}
+      {replayMode ? <div className="replay-toolbar"><span className="replay-status"><i />REPLAY <b>{replayIndex + 1}</b><em>/ {bars.length}</em></span><button onClick={() => setReplayPlaying((value) => !value)} title={replayPlaying ? '暂停' : '播放'}>{replayPlaying ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}</button><button onClick={stepReplay} title="下一根K线"><StepForward size={13} /></button><span className="replay-clock">{rangeTime(latest?.time ?? 0, interval)}</span><span className="replay-account"><small>模拟权益</small><strong>{formatNumber(replayEquity, 2)}</strong><em>仓位 {formatNumber(replayAccount.quantity, 4)}</em></span><button className="paper-buy" onClick={() => placeReplayOrder('buy')}>买入25%</button><button className="paper-sell" onClick={() => placeReplayOrder('sell')}>全部卖出</button><button className="replay-exit" onClick={() => { setReplayDataset(null); setReplayPlaying(false) }} title="返回实时图表"><X size={13} /></button></div> : null}
       {!replayMode && onLoadHistory && history.status !== 'idle' ? <div className="chart-history" role="status">
         <span>{history.status === 'loading' ? '正在加载更早行情…' : history.status === 'end' ? '已到该数据源的历史起点' : `更早行情暂不可用：${history.error}。向左查看可重试。`}</span>
       </div> : null}

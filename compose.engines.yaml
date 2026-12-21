@@ -1,0 +1,20 @@
+# Optional Linux workers for native backtests. The entry point must run Python
+# with the dependencies in backend/requirements-engines.lock for the API platform.
+services:
+  api:
+    environment:
+      ATLAS_ENGINE_PYTHON: /opt/eng/engine
+      ATLAS_RQALPHA_BUNDLE: /opt/bundle
+    volumes:
+      - type: bind
+        source: ${ATLAS_LINUX_ENGINE_DIR:?Set the Linux engine directory containing engine}
+        target: /opt/eng
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ATLAS_RQALPHA_BUNDLE:?Set the local RQAlpha bundle directory}
+        target: /opt/bundle
+        read_only: true
+        bind:
+          create_host_path: false

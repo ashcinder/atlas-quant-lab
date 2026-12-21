@@ -42,7 +42,7 @@ def test_copy_inputs(name):
             continue
         assert path.exists(), item
     if name == FILES[0]:
-        assert "backend/app" in inputs and VERIFIER in inputs
+        assert {"backend/app", "backend/engine_workers", VERIFIER} <= set(inputs)
         for module in ("_strategy_runtime/__init__.py", "database.py", "background_jobs.py"):
             assert (ROOT / "backend/app" / module).is_file()
         assert "--workers 1 " in source
@@ -72,4 +72,5 @@ def test_excluded_local_inputs():
         "**/__pycache__",
         "frontend/src/**/*.test.*",
         "backend/tests",
+        "backend/.engine-venv",
     } <= ignored

@@ -69,3 +69,38 @@ it('omits the removed range navigator', () => {
   expect(screen.queryByRole('button', { name: '区间导航' })).toBeNull()
   expect(screen.queryByRole('slider')).toBeNull()
 })
+
+const candles = Array.from({ length: 100 }, (_, i) => bar(1700000000 + i * 900))
+function savedReplay(replayTime?: number) {
+  const session = { replayIndex: 52, replayTime, replayAccount: { cash: 90000, quantity: 1000, trades: [] } }
+  vi.mocked(localStorage.getItem).mockImplementation(key => key.includes('atlas:replay:') ? JSON.stringify(session) : null)
+}
+
+it('upgrades index-only replay sessions and does not copy them to another dataset', () => {
+  savedReplay()
+  const { rerender } = render(<TradingChart {...base} bars={candles} />)
+  fireEvent.click(screen.getByRole('button', { name: '回放' }))
+  expect(screen.getByText('53')).toBeTruthy()
+  expect(localStorage.setItem).toHaveBeenCalledWith(expect.stringContaining('atlas:replay:v1:btc'), expect.stringContaining('"replayTime":' + candles[52].time))
+  rerender(<TradingChart {...base} bars={candles} datasetKey="eth" />)
+  expect(localStorage.setItem).not.toHaveBeenCalledWith(expect.stringContaining('atlas:replay:v1:eth'), expect.anything())
+})
+
+it('keeps a replay outside the data window intact until the user chooses to reset it', () => {
+  savedReplay(candles[0].time - 900)
+  render(<TradingChart {...base} bars={candles} />)
+  fireEvent.click(screen.getByRole('button', { name: '回放' }))
+  expect(localStorage.setItem).not.toHaveBeenCalledWith(expect.stringContaining('atlas:replay:'), expect.anything())
+  fireEvent.click(screen.getByRole('button', { name: '重置并重新回放' }))
+  expect(screen.getByText('71')).toBeTruthy()
+  expect(localStorage.setItem).toHaveBeenCalledWith(expect.stringContaining('atlas:replay:'), expect.stringContaining('"quantity":0'))
+})
+
+it('uses the middle visible candle instead of a weekend between sessions', () => {
+  const seconds = (day: number) => new Date(2026, 7, day, 10, 15).getTime() / 1000
+  const bars = [6, 7, 10, 11, 12].map(day => bar(seconds(day)))
+  mock.range = { from: 0, to: 4 }
+  render(<TradingChart {...base} bars={bars} />)
+  const axis = screen.getByLabelText('当前可见K线时间范围')
+  expect(axis.children[1].textContent).toBe('2026/08/10 10:15')
+})

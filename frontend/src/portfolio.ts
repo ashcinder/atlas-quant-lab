@@ -1,3 +1,12 @@
+export function manualWeightError(weights: number[]): string | null {
+  if (weights.some(value => !Number.isFinite(value) || value < 0 || value > 1)) {
+    return '每项目标权重须在 0% 至 100% 之间'
+  }
+  const total = weights.reduce((sum, value) => sum + value, 0)
+  if (total === 0) return '目标权重不能全部为零'
+  return Math.abs(total - 1) > 1e-9 ? '目标权重合计须为 100%，请先归一化' : null
+}
+
 export function normalizeWeightValues(weights: number[]): number[] {
   if (weights.length === 0) return []
   const clean = weights.map((weight) => Math.max(0, Number.isFinite(weight) ? weight : 0))

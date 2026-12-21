@@ -69,6 +69,13 @@ export function TopBar(props: Props) {
       <div className="toolbar-spacer" />
       <SupervisorStatusButton />
       <button className="icon-button system-status-trigger" aria-label="系统状态" title="系统状态与能力" onClick={props.onSystemStatus}><Activity size={17} /></button>
+      {props.mode === 'portfolio' ? <label className="source-select">
+        <span>周期</span>
+        <select aria-label="组合K线周期" value={props.interval} disabled={props.loading}
+          onChange={event => props.onInterval(event.target.value as Interval)}>
+          {intervals.map(item => <option key={item.value} value={item.value}>{item.label}线</option>)}
+        </select>
+      </label> : null}
       {props.mode === 'single' ? (
         <>
           <div className="segmented compact" aria-label="K线周期">
@@ -90,10 +97,10 @@ export function TopBar(props: Props) {
       ) : null}
       {props.mode !== 'quantjudge' ? <label className="source-select">
         <span>数据</span>
-        <select aria-label="行情数据源" value={props.source} onChange={(event) => props.onSource(event.target.value as DataSource)}>
+        <select aria-label="行情数据源" disabled={props.mode === 'portfolio' && props.loading} value={props.source} onChange={(event) => props.onSource(event.target.value as DataSource)}>
           <option value="auto">自动真实数据</option>
           <option value="yahoo">广覆盖行情</option>
-          <option value="binance" disabled={props.mode !== 'portfolio' && props.asset?.asset_class !== 'crypto'}>加密货币</option>
+          <option value="binance" disabled={props.mode === 'portfolio' || props.asset?.asset_class !== 'crypto'}>加密货币</option>
           <option value="baostock" disabled={props.mode !== 'single' || props.asset?.symbol !== '300750.SZ' || !['5m','15m','1h'].includes(props.interval)}>宁德时代长历史（待核验，仅看图）</option>
           <option value="huggingface" disabled={(props.mode !== 'single' && props.mode !== 'research') || !supportsHuggingFaceHistory(props.asset, props.interval)}>A股历史与回测（Hugging Face）</option>
           <option value="demo">演示数据</option>

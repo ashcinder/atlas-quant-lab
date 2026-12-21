@@ -99,3 +99,17 @@ it('accepts a portfolio result while away without starting a second run', async 
   expect(screen.getByText('测试提示')).toBeVisible()
   expect(api.runPortfolio).toHaveBeenCalledTimes(1)
 })
+
+it('keeps delayed portfolio errors inside the originating workspace', async () => {
+  let fail!: (error: Error) => void
+  vi.mocked(api.runPortfolio).mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+  render(<App />)
+  click('投资组合')
+  await screen.findByLabelText('SPY 目标权重')
+  click('运行回测')
+  click('策略实验室')
+  await act(async () => fail(new Error('组合专属错误')))
+  expect(screen.queryByText('组合专属错误')).toBeNull()
+  click('投资组合')
+  expect(screen.getByText('组合专属错误')).toBeVisible()
+})

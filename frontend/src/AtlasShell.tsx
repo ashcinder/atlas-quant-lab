@@ -121,7 +121,7 @@ export default function AtlasShell() {
   if (!session.authenticated) return <div className="journal-root atlas-auth"><LoginScreen busy={busy} error={error} registrationEnabled={session.registrationEnabled} onAuthenticate={authenticate} /></div>
   return <div className="atlas-shell" key={session.userId ?? session.email}>
     <header className="atlas-header">
-      <details ref={switcher} className="workspace-switcher"><summary><Wallet size={17} /><span>切换工作区</span><ChevronUp size={14} /></summary>
+      <details ref={switcher} className="workspace-switcher"><summary aria-label="切换工作区"><Wallet size={17} /><span>切换工作区</span><ChevronUp size={14} /></summary>
       <button className="workspace-switcher-close" onClick={() => { if (switcher.current) switcher.current.open = false }} aria-label="收起工作区切换"><X size={16} />收起</button>
       <nav className="atlas-workspaces" aria-label="主导航">
         <a href={quantHref} aria-current={workspace === 'quant' && proofId === null ? 'page' : undefined}><ChartCandlestick size={17} />策略中心</a>

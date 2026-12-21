@@ -7,7 +7,8 @@ ENV NODE_OPTIONS=--max-old-space-size=1024
 WORKDIR /app
 RUN test "$VITE_TRINE_DEMO_MODE" = false && test -z "$VITE_TRINE_TEST_PRIVATE_KEY"
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --registry=https://mirrors.cloud.tencent.com/npm/ --no-audit --no-fund
+ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY frontend/index.html frontend/vite.config.ts frontend/postcss.config.mjs ./
 COPY frontend/tsconfig.json frontend/tsconfig.app.json frontend/tsconfig.node.json ./
 COPY frontend/scripts/sync-python-runtime.mjs ./scripts/

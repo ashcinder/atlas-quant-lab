@@ -66,7 +66,9 @@ def start(args):
     path=out/'compose.json';path.write_text(json.dumps(config,indent=2))
     manifest={'schema':'atlas.e2e-run/v1','run_id':args.run_id,'project':project,'port':args.port,'origin':f'http://127.0.0.1:{args.port}','volume':volume,'api_image':args.api_image,'web_image':args.web_image,'images':{name:json.loads(call('docker','image','inspect',tag))[0]['Id'] for name,tag in [('api',args.api_image),('web',args.web_image)]},'synthetic_only':True,'registration_enabled':args.allow_registration}
     (out/'run.json').write_text(json.dumps(manifest,indent=2))
-    call('docker','volume','create',manifest['volume'])
+    # Pre-create for the bootstrap step, but let Compose own and remove it on down.
+    call('docker','volume','create','--label',f'com.docker.compose.project={project}',
+         '--label','com.docker.compose.volume=e2e-data',manifest['volume'])
     call('docker','run','--rm','--platform','linux/amd64','--network','none','--user','0','--entrypoint','python','-v',manifest['volume']+':/work',args.api_image,'-c',"import os; os.chown('/work',10001,10001)")
     if args.restore_run_id:
         original,_=paths(args.restore_run_id);previous=json.loads((original/'run.json').read_text())
@@ -93,6 +95,8 @@ def stop(args):
     for s in config['services'].values():
       for v in s.get('volumes',[]):assert not any(x in v for x in ('atlas-release-','supervisor-state','supervisor-mysql'))
     call('docker','compose','-p',project,'-f',str(out/'compose.json'),'down','--volumes')
+    if manifest['volume'] in call('docker','volume','ls','--format','{{.Name}}').splitlines():
+        raise RuntimeError('Synthetic E2E volume still exists after Compose shutdown')
     unchanged=inventory()==json.loads((out/'protected-before.json').read_text());(out/'protected-after.json').write_text(json.dumps({'unchanged':unchanged,'services':inventory()},indent=2));assert unchanged
     print('Only synthetic run resources removed; protected services unchanged')
 

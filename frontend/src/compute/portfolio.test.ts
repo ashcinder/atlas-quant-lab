@@ -64,3 +64,8 @@ describe('browser portfolio parity against Python fixed fixtures', () => {
     expect(() => runPortfolio({ ...fixture.request, assets: [{ symbol: 'SPY' }, { symbol: ' spy ' }] }, markets)).toThrow('重复')
   })
 })
+
+it.each([[0, 0], [0.25, 0.5], [1, 0.2], [0.5, null]])('rejects manual weights %s and %s before computing', (a, b) => {
+  const assets = [{ symbol: 'SPY', weight: a }, { symbol: 'TLT', weight: b }]
+  expect(() => runPortfolio({ strategy_id: 'all_weather', assets, base_currency: 'USD' }, markets)).toThrow(/目标权重/)
+})

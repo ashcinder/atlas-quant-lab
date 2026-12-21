@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Check, Equal, Plus, Scale, Search, Trash2, X } from 'lucide-react'
 import { api } from '../api'
 import { formatPercent } from '../format'
-import { normalizeWeightValues } from '../portfolio'
+import { manualWeightError, normalizeWeightValues } from '../portfolio'
 import type { Asset, BaseCurrency, DataSource, Interval, PortfolioResult, Strategy } from '../types'
 import { PortfolioParametersPanel } from './PortfolioParametersPanel'
 
@@ -33,19 +33,25 @@ const assetClasses = [
   { value: 'index', label: '指数' },
 ]
 
-function normalizeWeights(items: Array<{ asset: Asset; weight: number }>) {
+interface Allocation {
+  asset: Asset
+  weight: number
+  input?: string
+}
+
+function normalizeWeights(items: Allocation[]) {
   const weights = normalizeWeightValues(items.map((item) => item.weight))
-  return items.map((item, index) => ({ ...item, weight: weights[index] }))
+  return items.map((item, index) => ({ asset: item.asset, weight: weights[index] }))
 }
 
 function strategyDefaults(strategy?: Strategy) {
   return Object.fromEntries(strategy?.parameters.map((parameter) => [parameter.key, parameter.default]) ?? [])
 }
 
-function sixtyFortyWeights(items: Array<{ asset: Asset; weight: number }>, equityTarget: number) {
+function sixtyFortyWeights(items: Allocation[], equityTarget: number): Allocation[] {
   const target = Math.min(0.9, Math.max(0.1, equityTarget))
   return items.map((item, index) => ({
-    ...item,
+    asset: item.asset,
     weight: index === 0 ? target : (1 - target) / Math.max(items.length - 1, 1),
   }))
 }
@@ -125,12 +131,13 @@ export function PortfolioWorkspace(props: Props) {
   const [maxAssetWeight, setMaxAssetWeight] = useState(1)
   const [volatilityTarget, setVolatilityTarget] = useState(0)
   const [strategyValues, setStrategyValues] = useState<Record<string, number | string | boolean>>({})
-  const [selected, setSelected] = useState<Array<{ asset: Asset; weight: number }>>([])
+  const [selected, setSelected] = useState<Allocation[]>([])
+  const [splitAssets, setSplitAssets] = useState<Allocation[] | null>(null)
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)
   const [allocationNotice, setAllocationNotice] = useState<string | null>(null)
   const lastRun = useRef(0)
 
-  const activeSelected = useMemo(() => {
+  const manualAssets = useMemo<Allocation[]>(() => {
     if (selected.length > 0 || catalog.length === 0) return selected
     return defaultSymbols.map((symbol, index) => ({
       asset: catalog.find((asset) => asset.symbol === symbol) ?? {
@@ -146,9 +153,28 @@ export function PortfolioWorkspace(props: Props) {
     [strategy, strategyValues],
   )
 
+  const split = strategyId === 'sixty_forty'
+  const manual = strategyId === 'all_weather'
+  const activeSelected = useMemo(() => {
+    if (!split) return manualAssets
+    const items = splitAssets ?? manualAssets.slice(0, 2)
+    return sixtyFortyWeights(items, Number(effectiveStrategyValues.equity_target ?? 0.6))
+  }, [split, splitAssets, manualAssets, effectiveStrategyValues])
+  const totalWeight = activeSelected.reduce((sum, item) => sum + item.weight, 0)
+  const invalidInput = manual && activeSelected.some(item =>
+    item.input === '' || item.weight < 0 || item.weight > 1 ||
+    Math.abs(item.weight * 10000 - Math.round(item.weight * 10000)) > 1e-9)
+  const weightError = invalidInput ? '请填写 0 至 100 之间的目标权重，最多两位小数'
+    : manual ? manualWeightError(activeSelected.map(item => item.weight)) : null
+
   useEffect(() => {
     if (runSignal === 0 || runSignal === lastRun.current || activeSelected.length < 2) return
     lastRun.current = runSignal
+    onResult(null)
+    if (weightError) {
+      onError(weightError)
+      return
+    }
     onLoading(true)
     onError(null)
     api.runPortfolio({
@@ -160,7 +186,7 @@ export function PortfolioWorkspace(props: Props) {
       strategy_id: strategyId,
       params: effectiveStrategyValues,
       interval,
-      data_source: source === 'binance' ? 'auto' : source,
+      data_source: source,
       initial_capital: capital,
       rebalance,
       commission_rate: commission,
@@ -175,7 +201,7 @@ export function PortfolioWorkspace(props: Props) {
   }, [
     activeSelected, baseCurrency, capital, cashBuffer, commission, interval, maxAssetWeight,
     onError, onLoading, onResult, rebalance, runSignal, slippage, source, spread,
-    effectiveStrategyValues, strategyId, volatilityTarget,
+    effectiveStrategyValues, strategyId, volatilityTarget, weightError,
   ])
 
   const selectStrategy = (id: string) => {
@@ -183,17 +209,18 @@ export function PortfolioWorkspace(props: Props) {
     const defaults = strategyDefaults(nextStrategy)
     setStrategyId(id)
     setStrategyValues(defaults)
-    if (id === 'sixty_forty') {
-      setSelected(sixtyFortyWeights(activeSelected, Number(defaults.equity_target ?? 0.6)))
+    if (id === 'sixty_forty' && !splitAssets) {
+      // Preserve a custom universe, but start the default stock/bond benchmark with SPY and TLT.
+      const custom = manualAssets.length !== defaultSymbols.length ||
+        manualAssets.some((item, index) => item.asset.symbol !== defaultSymbols[index])
+      setSplitAssets(custom ? manualAssets : manualAssets.slice(0, 2))
     }
+    onError(null)
     setAllocationNotice(null)
   }
 
   const updateStrategyValue = (key: string, value: number | string | boolean) => {
     setStrategyValues((current) => ({ ...current, [key]: value }))
-    if (strategyId === 'sixty_forty' && key === 'equity_target') {
-      setSelected(sixtyFortyWeights(activeSelected, Number(value)))
-    }
   }
 
   const resetParameters = () => {
@@ -207,39 +234,38 @@ export function PortfolioWorkspace(props: Props) {
     setMaxAssetWeight(1)
     setVolatilityTarget(0)
     setStrategyValues(defaults)
-    if (strategyId === 'sixty_forty') {
-      setSelected(sixtyFortyWeights(activeSelected, Number(defaults.equity_target ?? 0.6)))
-    }
   }
 
-  const updateWeight = (symbol: string, weight: number) => {
-    const boundedWeight = Math.min(1, Math.max(0, Number.isFinite(weight) ? weight : 0))
-    setSelected(activeSelected.map((item) => item.asset.symbol === symbol ? { ...item, weight: boundedWeight } : item))
+  const updateWeight = (symbol: string, input: string) => {
+    setSelected(activeSelected.map(item => item.asset.symbol === symbol
+      ? { ...item, input, weight: Number(input) / 100 } : item))
+    onError(null)
     setAllocationNotice(null)
   }
   const remove = (symbol: string) => {
     const next = activeSelected.filter((item) => item.asset.symbol !== symbol)
-    setSelected(strategyId === 'sixty_forty' ? sixtyFortyWeights(next, Number(effectiveStrategyValues.equity_target ?? 0.6)) : next)
+    if (split) setSplitAssets(next)
+    else setSelected(next)
+    onError(null)
     setMaxAssetWeight((current) => Math.max(current, (1 - cashBuffer) / next.length))
-    setAllocationNotice(`已移除 ${symbol}，请检查并归一化剩余权重。`)
+    setAllocationNotice(manual ? `已移除 ${symbol}，请检查并归一化剩余权重。` : `已移除 ${symbol}。`)
   }
   const addAssets = (assets: Asset[]) => {
     const next = [...activeSelected, ...assets.map((asset) => ({ asset, weight: 0 }))]
-    setSelected(strategyId === 'sixty_forty' ? sixtyFortyWeights(next, Number(effectiveStrategyValues.equity_target ?? 0.6)) : next)
+    if (split) setSplitAssets(next)
+    else setSelected(next)
+    onError(null)
     setAssetPickerOpen(false)
-    setAllocationNotice(`已添加 ${assets.map((asset) => asset.symbol).join('、')}；请设置目标权重后归一化。`)
+    setAllocationNotice(`已添加 ${assets.map((asset) => asset.symbol).join('、')}。${manual ? '请设置目标权重后归一化。' : ''}`)
   }
   const normalize = () => {
-    if (strategyId === 'risk_parity') {
-      setAllocationNotice('风险平价会根据滚动协方差自动计算权重，无需手动归一化。')
-      return
-    }
+    if (!manual || invalidInput || totalWeight <= 0) return
+    onError(null)
     const normalized = normalizeWeights(activeSelected)
     const changed = normalized.some((item, index) => Math.abs(item.weight - activeSelected[index].weight) > 0.000_001)
     setSelected(normalized)
     setAllocationNotice(changed ? '已按当前比例归一化，显示权重合计为 100.0%。' : '当前权重已经是 100.0%，无需调整。')
   }
-  const totalWeight = activeSelected.reduce((sum, item) => sum + item.weight, 0)
   const minimumMaxAssetWeight = (1 - cashBuffer) / Math.max(activeSelected.length, 1)
 
   // Keep the allocation and run ownership, release the idle form and its children.
@@ -253,13 +279,13 @@ export function PortfolioWorkspace(props: Props) {
           <label><span>组合策略</span><select value={strategyId} onChange={(event) => selectStrategy(event.target.value)}>{strategies.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
           <div><strong>参数已在右侧展开</strong><span>成本、再平衡、风险约束与当前策略参数均可编辑。</span></div>
         </div>
-        <div className="allocation-header"><span>组合成分</span><div><button onClick={normalize} title="保持各资产相对比例，将合计权重调整为100%"><Equal size={14} />归一化至100%</button><button disabled={activeSelected.length >= maximumAssets} onClick={event => { event.currentTarget.focus(); setAssetPickerOpen(true) }}><Plus size={14} />选择资产</button></div></div>
+        <div className="allocation-header"><span>组合成分</span><div><button disabled={!manual || invalidInput || totalWeight <= 0 || !weightError} onClick={normalize} title="保持各资产相对比例，将合计权重调整为100%"><Equal size={14} />归一化至100%</button><button disabled={activeSelected.length >= maximumAssets} onClick={event => { event.currentTarget.focus(); setAssetPickerOpen(true) }}><Plus size={14} />选择资产</button></div></div>
         {allocationNotice ? <div className="allocation-feedback" role="status"><Check size={13} /><span>{allocationNotice}</span><button onClick={() => setAllocationNotice(null)} title="关闭提示"><X size={12} /></button></div> : null}
         <div className="allocation-table">
           <div className="allocation-row header"><span>标的</span><span>市场</span><span>币种</span><span>目标权重</span><span /></div>
-          {activeSelected.map((item) => <div className="allocation-row" key={item.asset.symbol}><span><strong>{item.asset.symbol}</strong><small>{item.asset.name}</small></span><span>{item.asset.exchange}</span><span>{item.asset.currency}</span><span>{strategyId === 'risk_parity' ? <b className="automatic-weight">自动计算</b> : <><input aria-label={`${item.asset.symbol} 目标权重`} disabled={strategyId === 'sixty_forty'} type="number" min={0} max={100} step={0.5} value={(item.weight * 100).toFixed(1)} onChange={(event) => updateWeight(item.asset.symbol, Number(event.target.value) / 100)} /><em>%</em></>}</span><button aria-label={`移除 ${item.asset.symbol}`} title={`移除 ${item.asset.symbol}`} onClick={() => remove(item.asset.symbol)} disabled={activeSelected.length <= 2}><Trash2 size={14} /></button></div>)}
+          {activeSelected.map((item) => <div className="allocation-row" key={item.asset.symbol}><span><strong>{item.asset.symbol}</strong><small>{item.asset.name}</small></span><span>{item.asset.exchange}</span><span>{item.asset.currency}</span><span>{strategyId === 'risk_parity' ? <b className="automatic-weight">自动计算</b> : <><input aria-label={`${item.asset.symbol} 目标权重`} disabled={strategyId === 'sixty_forty'} type="number" min={0} max={100} step={0.01} value={item.input ?? (item.weight * 100).toFixed(1)} onChange={(event) => updateWeight(item.asset.symbol, event.target.value)} /><em>%</em></>}</span><button aria-label={`移除 ${item.asset.symbol}`} title={`移除 ${item.asset.symbol}`} onClick={() => remove(item.asset.symbol)} disabled={activeSelected.length <= 2}><Trash2 size={14} /></button></div>)}
         </div>
-        <div className={`weight-total ${Math.abs(totalWeight - 1) > 0.001 && strategyId !== 'risk_parity' ? 'invalid' : ''}`}><span>目标权重合计</span><strong>{strategyId === 'risk_parity' ? '由风险平价计算' : formatPercent(totalWeight)}</strong>{Math.abs(totalWeight - 1) > 0.001 && strategyId !== 'risk_parity' ? <em><AlertCircle size={13} />运行前请归一化至100%</em> : null}</div>
+        <div className={`weight-total ${weightError ? 'invalid' : ''}`}><span>目标权重合计</span><strong>{strategyId === 'risk_parity' ? '由风险平价计算' : formatPercent(totalWeight)}</strong>{weightError ? <em><AlertCircle size={13} />{weightError}</em> : null}</div>
         {strategyId === 'risk_parity' ? <div className="allocation-bar automatic-allocation" aria-label="风险平价权重将在回测时自动计算"><span>回测时根据历史协方差生成权重</span></div> : <div className="allocation-bar" aria-label="组合权重">{activeSelected.map((item, index) => <i key={item.asset.symbol} style={{ width: `${item.weight * 100}%`, background: `hsl(${160 + index * 42} 58% 52%)` }} title={`${item.asset.symbol} ${formatPercent(item.weight)}`} />)}</div>}
         {strategyId !== 'risk_parity' && <ul className="allocation-legend" aria-label="资产目标权重明细">{activeSelected.map((item, index) => <li key={item.asset.symbol}><i aria-hidden="true" style={{ background: `hsl(${160 + index * 42} 58% 52%)` }} /><span>{item.asset.symbol}</span><strong>{formatPercent(item.weight)}</strong></li>)}</ul>}
       </section>

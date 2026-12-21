@@ -99,6 +99,11 @@ export function useLabEditor(session: LabSession) {
     settings: { ...defaultMultiSettings, symbols: [], engine_id: 'rqalpha', interval: '1d' },
   })
   const blankSingle = (): LabSingleDraft => ({ name: '未命名策略', language: 'python', source: PORTABLE_PYTHON_TEMPLATE, settings: { ...defaults } })
+  function newDraft() {
+    const query = new URLSearchParams(window.location.hash.split('?')[1])
+    return query.get('workbench') === 'rqalpha' ? blankMulti() : blankSingle()
+  }
+
   async function importNew(file: File) {
     const started = ++operationRef.current
     setError(''); setOpening(true)
@@ -250,7 +255,7 @@ export function useLabEditor(session: LabSession) {
   })
 
   return {
-    requestExit, dismissExit, finishExit, blankSingle, importNew, persistArchive, openProject, open,
+    requestExit, dismissExit, finishExit, newDraft, importNew, persistArchive, openProject, open,
     save, backToLibrary,
   }
 }

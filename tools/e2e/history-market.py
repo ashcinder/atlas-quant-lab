@@ -30,9 +30,9 @@ for stamp in index:
     close = 100 + int(stamp.timestamp() // 86400) % 71
     rows.append({'open': close, 'high': close + 1, 'low': close - 1, 'close': close, 'volume': 1000000})
 bundle = DataBundle(find_asset('BTC-USD', 'crypto'), pd.DataFrame(rows, index=index),
-                    'binance:synthetic-e2e-history', 'Synthetic overlapping historical fixture, not real provider evidence', datetime.now(UTC))
-checkpoint(publications, 'history', ['auto', 'binance'])
-for source in ('auto', 'binance'):
-    result = publications.publish({'symbol': 'BTC-USD', 'asset_class': 'crypto', 'interval': '1d',
-                                   'adjustment': 'auto', 'data_source': source}, bundle)
-print(json.dumps({'count': result['count'], 'start': result['start'], 'end': result['end']}))
+                    'yahoo:synthetic-e2e-history', 'Synthetic overlapping historical fixture, not real provider evidence', datetime.now(UTC))
+checkpoint(publications, 'history', ['yahoo'])
+# The BTC auto/binance chart uses the live adapter, not published history.
+result = publications.publish({'symbol': 'BTC-USD', 'asset_class': 'crypto', 'interval': '1d',
+                               'adjustment': 'auto', 'data_source': 'yahoo'}, bundle)
+print(json.dumps({'count': result['count'], 'start': result['start'], 'end': result['end'], 'dataset_id': result['dataset_id']}))

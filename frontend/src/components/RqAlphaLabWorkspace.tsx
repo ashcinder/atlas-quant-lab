@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { ArrowLeft, ArrowRight, Code2, FolderArchive, LockKeyhole, Plus, Upload } from 'lucide-react'
 import { multiJobStatus } from '../lab-strategy-types'
 import type { LabDraft } from '../lab-strategy-types'
@@ -23,6 +23,7 @@ const languageLabel = (language: LabDraft['language']) => STRATEGY_LANGUAGES.fin
 
 export function RqAlphaLabWorkspace(props: LabWorkspaceProps) {
   const { assets, typeControl } = props
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const session = useLabSession(props)
   const editor = useLabEditor(session)
   const {
@@ -38,7 +39,7 @@ export function RqAlphaLabWorkspace(props: LabWorkspaceProps) {
     resetEditor, ownerId, defaults,
   } = session
   const {
-    requestExit, dismissExit, finishExit, blankSingle, importNew, persistArchive, openProject, open,
+    requestExit, dismissExit, finishExit, newDraft, importNew, persistArchive, openProject, open,
     save, backToLibrary,
   } = editor
   const actions = labRunActions(session, editor)
@@ -71,12 +72,14 @@ export function RqAlphaLabWorkspace(props: LabWorkspaceProps) {
       <header className="lab-library-header">
         <div className="lab-library-title">{typeControl}<div><h1 id="lab-library-heading">我的策略</h1><p><LockKeyhole size={15} />单文件随账号保存，ZIP 项目保存在当前浏览器。</p></div></div>
         <div className="lab-command-actions">
+          {props.templateEditor && <button type="button" aria-expanded={templatesOpen} onClick={() => setTemplatesOpen(value => !value)}>模板</button>}
           <input ref={fileInput} type="file" accept=".py,.js,.ts,.rs,.go,.java,.cs,.cpp,.r,.jl" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file && !libraryBusy) void importNew(file) }} />
           <button disabled={libraryBusy || items === null} onClick={() => fileInput.current?.click()}><Upload size={15} />导入代码</button>
           <button disabled={libraryBusy} onClick={() => archiveInput.current?.click()}>导入项目 ZIP</button>
-          <button className="lab-primary" disabled={libraryBusy || items === null} onClick={() => resetEditor(blankSingle())}><Plus size={16} />新建策略</button>
+          <button className="lab-primary" disabled={libraryBusy || items === null} onClick={() => resetEditor(newDraft())}><Plus size={16} />新建策略</button>
         </div>
       </header>
+      {templatesOpen && props.templateEditor}
       {!draft && !openedProject && error ? <p className="lab-error" role="alert">{error}</p> : null}
       {listError ? <div className="lab-empty" role="alert"><p>{listError}</p><button onClick={() => { setListError(''); setListAttempt(value => value + 1) }}>重新加载</button></div> : null}
       {projectListError ? <p className="lab-error" role="alert">{projectListError}</p> : null}
