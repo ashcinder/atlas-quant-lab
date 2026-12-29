@@ -971,7 +971,6 @@ export default function InvestmentApp() {
             </div>
             {tab === "overview" && (
               <>
-                <SupervisorStatusButton expanded /><StrategyAssetsSummary />
                 <div className="stats-grid">
                   <section className="stat-card total-card">
                     <div className="stat-label">
@@ -1037,6 +1036,10 @@ export default function InvestmentApp() {
                         : "初始估值按本金，等待首次更新"}
                     </div>
                   </section>
+                </div>
+                <div className="overview-linked-strip">
+                  <StrategyAssetsSummary />
+                  <SupervisorStatusButton expanded />
                 </div>
                 <div className="overview-charts">
                   <section className="panel">

@@ -21,7 +21,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts'
 import type { Bar, IndicatorPoint, Interval, Trade } from '../types'
-import { formatNumber } from '../format'
+import { formatNumber, formatPercent } from '../format'
 import { bindChartTheme } from '../chartTheme'
 
 interface Props {
@@ -111,6 +111,12 @@ function chartOptions(interval: Interval) {
   }
 }
 
+function indicatorKeys(key: string) {
+  if (key === 'boll') return ['boll_upper', 'boll_mid', 'boll_lower']
+  if (key === 'kdj') return ['kdj', 'kdj_d', 'kdj_j']
+  return [key]
+}
+
 function indicatorData(points: IndicatorPoint[] = []) {
   return points.filter((point) => point.value != null).map((point) => ({
     time: point.time as UTCTimestamp,
@@ -118,15 +124,8 @@ function indicatorData(points: IndicatorPoint[] = []) {
   }))
 }
 
-function latestIndicator(points: IndicatorPoint[] = []) {
-  for (let index = points.length - 1; index >= 0; index -= 1) {
-    if (points[index].value != null) return points[index].value
-  }
-  return undefined
-}
-
 function marketTime(time?: number) {
-  if (!time) return '等待行情'
+  if (time == null || !Number.isFinite(time)) return '等待行情'
   return new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }).format(new Date(time * 1000))
@@ -215,8 +214,19 @@ export const TradingChart = memo(function TradingChart({
   const bindingKey = `${datasetKey}:${replayMode ? 'replay' : 'live'}`
   payloadRef.current = { bars: displayBars, indicators: displayIndicators, trades: displayTrades, highlightStart, highlightEnd }
   const latest = displayBars.at(-1)
-  const change = displayBars.length > 1 && latest ? latest.close / displayBars[displayBars.length - 2].close - 1 : 0
-  const indicatorControls = indicatorCatalog.filter(item => toolbarIndicators.has(item.key)).map(item => ({
+  // Anchor inspection to time so prepending history cannot move it to another candle.
+  // Replay orders and equity continue to use the replay cursor (latest).
+  const [hoverTime, setHoverTime] = useState<number>()
+  const hoverIndex = hoverTime == null ? -1 : firstBarAtOrAfter(displayBars, hoverTime)
+  const inspecting = hoverTime != null && displayBars[hoverIndex]?.time === hoverTime
+  const quoteIndex = inspecting ? hoverIndex : displayBars.length - 1
+  const quote = displayBars[quoteIndex]
+  const previousClose = displayBars[quoteIndex - 1]?.close
+  const change = quote && previousClose ? quote.close / previousClose - 1 : undefined
+  const changeClass = change == null ? undefined : change >= 0 ? 'positive' : 'negative'
+  // calculateChartIndicators returns one point per bar, including null warmup samples.
+  const indicatorValue = (key: string) => formatNumber(displayIndicators[key]?.[quoteIndex]?.value)
+  const indicatorControls = indicatorCatalog.map(item => ({
     key: item.key,
     label: item.key.startsWith('sma') ? `MA${indicatorSettings[item.key].period}` : item.key.toUpperCase(),
   }))
@@ -307,7 +317,7 @@ export const TradingChart = memo(function TradingChart({
       overlaySetters.set(key, (points) => series.setData(indicatorData(points)))
     }
     for (const spec of indicatorCatalog.filter(x => !x.pane && x.key !== 'boll')) addOverlay(spec.key, indicatorSettings[spec.key].color, 2)
-    for (const key of ['boll_upper', 'boll_mid', 'boll_lower']) addOverlay(key, indicatorSettings.boll.color, 1, 'boll')
+    for (const key of indicatorKeys('boll')) addOverlay(key, indicatorSettings.boll.color, 1, 'boll')
 
     let setMacd: ((nextIndicators: Record<string, IndicatorPoint[]>) => void) | undefined
     if (showMacd) {
@@ -330,8 +340,7 @@ export const TradingChart = memo(function TradingChart({
     for (const spec of indicatorCatalog.filter(x => x.pane && visibleIndicators.has(x.key))) {
       const pane = nextPane++
       extraPanes.push(pane)
-      const keys = spec.key === 'kdj' ? ['kdj', 'kdj_d', 'kdj_j'] : [spec.key]
-      keys.forEach((key, index) => {
+      indicatorKeys(spec.key).forEach((key, index) => {
         const series = chart.addSeries(LineSeries, { title: `${key.toUpperCase()}${spec.period ? ` (${indicatorSettings[spec.key].period})` : ''}`, color: index === 0 ? indicatorSettings[spec.key].color : index === 1 ? '#7aa2f7' : '#b68ce0', lineWidth: 1, priceLineVisible: false, lastValueVisible: true }, pane)
         overlaySetters.set(key, points => series.setData(indicatorData(points)))
         if (key === 'rsi') for (const price of [30, 70]) series.createPriceLine({ price, color: '#8899aa', lineWidth: 1, lineStyle: 2, axisLabelVisible: true })
@@ -442,18 +451,15 @@ export const TradingChart = memo(function TradingChart({
     const syncCrosshairTime = (param: MouseEventParams<Time>) => {
       const label = crosshairTimeRef.current
       if (!label || !param.point || param.time == null) {
-        label?.classList.remove('is-visible')
-        label?.setAttribute('aria-hidden', 'true')
+        setHoverTime(undefined)
         return
       }
       const labelWidth = 150
       const priceScaleWidth = 104
       const idealLeft = param.point.x - labelWidth / 2
       const maxLeft = Math.max(5, container.clientWidth - priceScaleWidth - labelWidth - 5)
-      label.textContent = rangeTime(timeValue(param.time), interval)
+      setHoverTime(timeValue(param.time))
       label.style.left = `${Math.min(Math.max(5, idealLeft), maxLeft)}px`
-      label.classList.add('is-visible')
-      label.setAttribute('aria-hidden', 'false')
     }
     chart.subscribeCrosshairMove(syncCrosshairTime)
 
@@ -467,6 +473,7 @@ export const TradingChart = memo(function TradingChart({
       window.removeEventListener('pointercancel', finishInteraction)
       container.removeEventListener('wheel', wheelHistory)
       chart.unsubscribeCrosshairMove(syncCrosshairTime)
+      setHoverTime(undefined)
       bindingRef.current = null
       window.removeEventListener('atlas-appearance-change', refreshLineTheme)
       releaseTheme()
@@ -545,8 +552,6 @@ export const TradingChart = memo(function TradingChart({
   const sourceDescription = sourceDetail ?? (source?.split(':')[0] === 'hf-ohlcv'
     ? `Hugging Face 历史快照 · 不复权\n当前图表末根K线：${marketTime(lastBarTime)}\n按已发布的历史范围查看与回测；零成交K线保留但不成交，跨除权日需结合公司行动解释。`
     : undefined)
-  const latestMacd = latestIndicator(displayIndicators.macd)
-  const latestSignal = latestIndicator(displayIndicators.macd_signal)
   const replayEquity = replayAccount.cash + replayAccount.quantity * (latest?.close ?? 0)
   const extraPaneCount = Number(showVolume) + Number(showMacd)
     + indicatorCatalog.filter(item => item.pane && visibleIndicators.has(item.key)).length
@@ -558,15 +563,15 @@ export const TradingChart = memo(function TradingChart({
       <div className="chart-legend">
         <button className="indicator-picker-trigger" aria-haspopup="dialog" onClick={() => setIndicatorOpen(true)}><SlidersHorizontal size={15} />金融指标<span>{visibleIndicators.size + Number(showVolume) + Number(showMacd)}</span></button>
         <div className="ohlc-row">
-          <span>开 <b>{formatNumber(latest?.open)}</b></span>
-          <span>高 <b>{formatNumber(latest?.high)}</b></span>
-          <span>低 <b>{formatNumber(latest?.low)}</b></span>
-          <span>收 <b className={change >= 0 ? 'positive' : 'negative'}>{formatNumber(latest?.close)}</b></span>
-          <span className={change >= 0 ? 'positive' : 'negative'}>{change >= 0 ? '+' : ''}{(change * 100).toFixed(2)}%</span>
+          <span>开 <b>{formatNumber(quote?.open)}</b></span>
+          <span>高 <b>{formatNumber(quote?.high)}</b></span>
+          <span>低 <b>{formatNumber(quote?.low)}</b></span>
+          <span>收 <b className={changeClass}>{formatNumber(quote?.close)}</b></span>
+          <span className={changeClass}>{formatPercent(change)}</span>
         </div>
         <div className="indicator-toggles">
-          <span className="market-freshness" title={sourceDescription ?? `数据源最后可用K线：${marketTime(lastBarTime)}`} tabIndex={sourceDescription ? 0 : undefined} aria-label={sourceDescription}>{isStale ? '刷新失败 · ' : ''}{marketTime(lastBarTime)}</span>
-          {indicatorControls.map((item) => <button key={item.key} aria-pressed={visibleIndicators.has(item.key)} className={visibleIndicators.has(item.key) ? 'is-active' : ''} onClick={() => toggleIndicator(item.key)}>{item.label}</button>)}
+          <span className="market-freshness" title={sourceDescription ?? `数据源最后可用K线：${marketTime(lastBarTime)}`} tabIndex={sourceDescription ? 0 : undefined} aria-label={sourceDescription}>{isStale ? '刷新失败 · ' : ''}{marketTime(inspecting || replayMode ? quote?.time : lastBarTime ?? quote?.time)}</span>
+          {indicatorControls.filter(item => toolbarIndicators.has(item.key)).map((item) => <button key={item.key} aria-pressed={visibleIndicators.has(item.key)} className={visibleIndicators.has(item.key) ? 'is-active' : ''} onClick={() => toggleIndicator(item.key)}>{item.label}</button>)}
           {toolbarIndicators.has('volume') && <button aria-pressed={showVolume} className={`pane-toggle ${showVolume ? 'is-active' : ''}`} onClick={() => onShowVolume(!showVolume)} title={showVolume ? '隐藏成交量窗格' : '显示成交量窗格'}>{showVolume ? <Eye size={11} /> : <EyeOff size={11} />}VOL</button>}
           {toolbarIndicators.has('macd') && <button aria-pressed={showMacd} className={`pane-toggle ${showMacd ? 'is-active' : ''}`} onClick={() => onShowMacd(!showMacd)} title={showMacd ? '隐藏MACD窗格' : '显示MACD窗格'}>{showMacd ? <Eye size={11} /> : <EyeOff size={11} />}MACD</button>}
           {!replayMode ? <button className="replay-launch" onClick={() => startReplay()} disabled={bars.length < 50} title="从历史时点逐根回放"><RotateCcw size={11} />回放</button> : null}
@@ -586,10 +591,19 @@ export const TradingChart = memo(function TradingChart({
       <div className="chart-scroll-area">
         <div className="chart-canvas-wrap" ref={canvasWrapRef} style={{ minHeight: minimumChartHeight }}>
           <div className="chart-canvas" ref={containerRef} aria-label="金融K线、成交量与MACD技术指标图" />
-          {showVolume ? <div className="pane-caption volume-caption" ref={volumeCaptionRef}><button aria-label="隐藏成交量" onClick={() => onShowVolume(false)} title="隐藏成交量"><Eye size={11} /></button><strong>VOL · 成交量</strong><span>{formatNumber(latest?.volume, 0)}</span></div> : null}
-          {showMacd ? <div className="pane-caption macd-caption" ref={macdCaptionRef}><button aria-label="隐藏MACD" onClick={() => onShowMacd(false)} title="隐藏MACD"><Eye size={11} /></button><strong>MACD (12, 26, 9)</strong><span className="macd-value">M {formatNumber(latestMacd, 2)}</span><span className="signal-value">S {formatNumber(latestSignal, 2)}</span></div> : null}
+          {inspecting && visibleIndicators.size > 0 && (
+            <div className="pane-caption indicator-readout">
+              {indicatorControls.filter(item => visibleIndicators.has(item.key)).map(({ key, label }) => (
+                <span key={key}><strong>{label}</strong> {indicatorKeys(key).map(indicatorValue).join(' / ')}</span>
+              ))}
+            </div>
+          )}
+          {showVolume ? <div className="pane-caption volume-caption" ref={volumeCaptionRef}><button aria-label="隐藏成交量" onClick={() => onShowVolume(false)} title="隐藏成交量"><Eye size={11} /></button><strong>VOL · 成交量</strong><span>{formatNumber(quote?.volume, 0)}</span></div> : null}
+          {showMacd ? <div className="pane-caption macd-caption" ref={macdCaptionRef}><button aria-label="隐藏MACD" onClick={() => onShowMacd(false)} title="隐藏MACD"><Eye size={11} /></button><strong>MACD (12, 26, 9)</strong><span className="macd-value">M {indicatorValue('macd')}</span><span className="signal-value">S {indicatorValue('macd_signal')}</span></div> : null}
           <div className="chart-time-axis" aria-label="当前可见K线时间范围"><span ref={timeStartRef} /><span ref={timeMiddleRef} /><span ref={timeEndRef} /></div>
-          <div className="crosshair-time-label" ref={crosshairTimeRef} aria-hidden="true" />
+          <div className={`crosshair-time-label${inspecting ? ' is-visible' : ''}`} ref={crosshairTimeRef} aria-hidden={!inspecting}>
+            {inspecting && rangeTime(quote.time, interval)}
+          </div>
         </div>
       </div>
 

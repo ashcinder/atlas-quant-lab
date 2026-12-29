@@ -1,9 +1,10 @@
-.quant-workspace .navigation-bottom .navigation-collapse { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:42px; margin-top:14px; border:1px solid var(--border-strong); border-radius:9px; background:var(--panel-raised); color:var(--text); font-weight:650; box-shadow:0 2px 4px #17243b08; }
-.quant-workspace .navigation-bottom .navigation-collapse:hover { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
-.quant-workspace .analysis-tabs { display:flex; gap:5px; padding:8px; background:var(--panel-raised); border-bottom:1px solid var(--border); }
-.quant-workspace .analysis-tabs button { flex:1; display:flex; justify-content:center; align-items:center; gap:8px; border:1px solid transparent; border-radius:8px; padding:11px 6px; color:var(--muted); background:transparent; box-shadow:none; }
-.quant-workspace .analysis-tabs button.is-active { background:var(--panel); border-color:var(--border-strong); color:var(--accent); box-shadow:0 2px 6px #17243b0d; }
-.quant-workspace .analysis-tabs button::after { display:none; }
+.quant-workspace .navigation-bottom .navigation-collapse { display:flex; align-items:center; justify-content:flex-start; gap:9px; width:100%; min-height:36px; margin-top:2px; padding:7px 10px; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--muted); font-weight:500; box-shadow:none; }
+.quant-workspace .navigation-bottom .navigation-collapse:hover { border-color:transparent; color:var(--text); background:var(--surface-hover); }
+.quant-workspace .navigation-is-collapsed .navigation-bottom .navigation-collapse { justify-content:center; padding:7px 0; }
+.quant-workspace .analysis-tabs { display:flex; gap:18px; padding:0; background:transparent; border:0; border-radius:0; }
+.quant-workspace .analysis-tabs button { flex:0 0 auto; position:relative; display:inline-flex; justify-content:center; align-items:center; gap:5px; min-height:42px; border:0; border-radius:0; padding:0 2px; color:var(--muted); background:transparent; box-shadow:none; font-size:12.5px; font-weight:500; white-space:nowrap; }
+.quant-workspace .analysis-tabs button.is-active { background:transparent; color:var(--text); font-weight:600; box-shadow:none; }
+.quant-workspace .analysis-tabs button.is-active::after { content:''; display:block; position:absolute; left:0; right:0; bottom:0; height:1.5px; background:var(--accent); border-radius:2px; }
 .period-control { width:100%; min-width:0; }
 .period-control .period-open { display:flex; align-items:center; gap:10px; width:100%; min-width:0; margin:0; padding:13px 11px; text-align:left; border:1px solid var(--border-strong); border-radius:9px; background:var(--panel); color:var(--text); cursor:pointer; }
 .period-open > svg { color:var(--accent); flex-shrink:0; }

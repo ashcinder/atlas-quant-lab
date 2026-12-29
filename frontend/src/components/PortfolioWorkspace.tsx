@@ -274,16 +274,18 @@ export function PortfolioWorkspace(props: Props) {
   return (
     <div className="portfolio-workspace">
       <section className="portfolio-builder">
-        <div className="workspace-title"><div><small>PORTFOLIO LAB</small><h2>多资产组合构建</h2><p>在同一时间轴上再平衡，并拆解每项资产的风险贡献。</p></div><Scale size={30} /></div>
-        <div className="portfolio-controls portfolio-strategy-control">
-          <label><span>组合策略</span><select value={strategyId} onChange={(event) => selectStrategy(event.target.value)}>{strategies.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
-          <div><strong>参数已在右侧展开</strong><span>成本、再平衡、风险约束与当前策略参数均可编辑。</span></div>
+        <div className="portfolio-top-bar">
+          <div className="workspace-title"><div><small>PORTFOLIO LAB</small><h2>多资产组合构建</h2><p>在同一时间轴上再平衡，并拆解每项资产的风险贡献。</p></div><Scale size={24} /></div>
+          <div className="portfolio-controls portfolio-strategy-control">
+            <label><span>组合策略</span><select value={strategyId} onChange={(event) => selectStrategy(event.target.value)}>{strategies.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+            <div><strong>参数已在右侧展开</strong><span>成本、再平衡、风险约束与当前策略参数均可编辑。</span></div>
+          </div>
         </div>
         <div className="allocation-header"><span>组合成分</span><div><button disabled={!manual || invalidInput || totalWeight <= 0 || !weightError} onClick={normalize} title="保持各资产相对比例，将合计权重调整为100%"><Equal size={14} />归一化至100%</button><button disabled={activeSelected.length >= maximumAssets} onClick={event => { event.currentTarget.focus(); setAssetPickerOpen(true) }}><Plus size={14} />选择资产</button></div></div>
         {allocationNotice ? <div className="allocation-feedback" role="status"><Check size={13} /><span>{allocationNotice}</span><button onClick={() => setAllocationNotice(null)} title="关闭提示"><X size={12} /></button></div> : null}
         <div className="allocation-table">
           <div className="allocation-row header"><span>标的</span><span>市场</span><span>币种</span><span>目标权重</span><span /></div>
-          {activeSelected.map((item) => <div className="allocation-row" key={item.asset.symbol}><span><strong>{item.asset.symbol}</strong><small>{item.asset.name}</small></span><span>{item.asset.exchange}</span><span>{item.asset.currency}</span><span>{strategyId === 'risk_parity' ? <b className="automatic-weight">自动计算</b> : <><input aria-label={`${item.asset.symbol} 目标权重`} disabled={strategyId === 'sixty_forty'} type="number" min={0} max={100} step={0.01} value={item.input ?? (item.weight * 100).toFixed(1)} onChange={(event) => updateWeight(item.asset.symbol, event.target.value)} /><em>%</em></>}</span><button aria-label={`移除 ${item.asset.symbol}`} title={`移除 ${item.asset.symbol}`} onClick={() => remove(item.asset.symbol)} disabled={activeSelected.length <= 2}><Trash2 size={14} /></button></div>)}
+          {activeSelected.map((item) => <div className="allocation-row" key={item.asset.symbol}><span><strong>{item.asset.symbol}</strong><small>{item.asset.name}</small></span><span>{item.asset.exchange}</span><span>{item.asset.currency}</span><span className="allocation-weight-cell">{strategyId === 'risk_parity' ? <b className="automatic-weight">自动计算</b> : <span className="allocation-weight-input"><input aria-label={`${item.asset.symbol} 目标权重`} disabled={strategyId === 'sixty_forty'} type="number" min={0} max={100} step={0.01} value={item.input ?? (item.weight * 100).toFixed(1)} onChange={(event) => updateWeight(item.asset.symbol, event.target.value)} /><em>%</em></span>}</span><button className="allocation-remove-btn" aria-label={`移除 ${item.asset.symbol}`} title={`移除 ${item.asset.symbol}`} onClick={() => remove(item.asset.symbol)} disabled={activeSelected.length <= 2}><Trash2 size={14} /></button></div>)}
         </div>
         <div className={`weight-total ${weightError ? 'invalid' : ''}`}><span>目标权重合计</span><strong>{strategyId === 'risk_parity' ? '由风险平价计算' : formatPercent(totalWeight)}</strong>{weightError ? <em><AlertCircle size={13} />{weightError}</em> : null}</div>
         {strategyId === 'risk_parity' ? <div className="allocation-bar automatic-allocation" aria-label="风险平价权重将在回测时自动计算"><span>回测时根据历史协方差生成权重</span></div> : <div className="allocation-bar" aria-label="组合权重">{activeSelected.map((item, index) => <i key={item.asset.symbol} style={{ width: `${item.weight * 100}%`, background: `hsl(${160 + index * 42} 58% 52%)` }} title={`${item.asset.symbol} ${formatPercent(item.weight)}`} />)}</div>}

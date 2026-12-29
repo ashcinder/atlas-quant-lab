@@ -1,5 +1,6 @@
 import './research-controls.css'
 import { ArrowUpRight, CandlestickChart, FlaskConical, Gavel, Layers3, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { TrineMark } from './TrineMark'
 
 export type WorkspaceMode = 'single' | 'portfolio' | 'research' | 'quantjudge'
 
@@ -15,7 +16,7 @@ export function WorkspaceNavigation({ mode, onMode, collapsed, onCollapse }: {
 }) {
   return <aside className="workspace-navigation">
     <a className="workspace-brand" href="#single" onClick={(event) => { event.preventDefault(); onMode('single') }} aria-label="Trine 首页">
-      <span className="workspace-monogram">T<span>↗</span></span><span><strong>Trine</strong></span>
+      <span className="workspace-monogram" aria-hidden="true"><TrineMark size={20} /></span><span><strong>Trine</strong></span>
     </a>
     <nav aria-label="工作模式">{destinations.map(({ id, label, detail, icon: Icon }) => <button key={id} aria-label={label} data-tooltip={collapsed ? label : undefined} title={`${label} · ${detail}`} aria-current={mode === id ? 'page' : undefined} onClick={() => onMode(id)}>
       <Icon size={20} /><span><strong>{label}</strong></span>

@@ -76,17 +76,19 @@ export function SavedLabStrategyPicker({ ownerId, selected, disabled, onSelect }
     }
   }
 
-  return <div className="form-section market-saved-strategies">
-    <label className="field-stack"><span>已保存策略</span>
-      <select aria-label="已保存策略" value={selected?.key ?? ''} disabled={!library || busy || disabled} onChange={event => void select(event.target.value)}>
-        <option value="">使用策略模板</option>
-        {library?.strategies.some(item => item.language === 'python') ? <optgroup label="我的 Python 策略">
-          {library.strategies.filter(item => item.language === 'python').map(item => <option key={item.id} value={`strategy:${item.id}`}>{item.name}</option>)}
-        </optgroup> : null}
-        {library?.projects.length ? <optgroup label="本机 ZIP 项目">
-          {library.projects.map(item => <option key={item.id} value={`zip:${item.id}`}>{item.name}</option>)}
-        </optgroup> : null}
-      </select>
+  return <div className="market-saved-strategies">
+    <label className="prop-row"><span className="prop-label">已保存策略</span>
+      <span className="prop-control">
+        <select aria-label="已保存策略" value={selected?.key ?? ''} disabled={!library || busy || disabled} onChange={event => void select(event.target.value)}>
+          <option value="">使用策略模板</option>
+          {library?.strategies.some(item => item.language === 'python') ? <optgroup label="我的 Python 策略">
+            {library.strategies.filter(item => item.language === 'python').map(item => <option key={item.id} value={`strategy:${item.id}`}>{item.name}</option>)}
+          </optgroup> : null}
+          {library?.projects.length ? <optgroup label="本机 ZIP 项目">
+            {library.projects.map(item => <option key={item.id} value={`zip:${item.id}`}>{item.name}</option>)}
+          </optgroup> : null}
+        </select>
+      </span>
     </label>
     {busy ? <small role="status">正在读取策略…</small> : null}
     {error ? <small role="alert">{error}</small> : null}

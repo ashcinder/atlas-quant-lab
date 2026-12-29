@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ChartCandlestick, UserPlus, LogIn, Mail, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { UserPlus, LogIn, Mail, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { TrineMark } from '../../components/TrineMark';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '请求失败，请重试';
@@ -34,17 +35,58 @@ export default function LoginScreen({
     <main className="login-page">
       <section className="login-story" aria-hidden="true">
         <div className="login-brand">
-          <ChartCandlestick size={30} />
+          <span className="login-brand-mark">
+            <TrineMark size={20} />
+          </span>
           <span>
             Trine
+            <small>QUANTITATIVE STUDIO</small>
           </span>
         </div>
         <div className="login-copy">
-
+          <span className="login-kicker">RESEARCH · VERIFY · LEDGER</span>
           <h1>研究策略，也管理资产。</h1>
-          <p>行情与策略回测、资产总览与定投计划，在同一个工作台。</p>
+          <p>行情与策略回测、资产总览与定投计划，在同一个安静克制的工作台里自然衔接。</p>
+          <div className="login-preview-card">
+            <div className="login-preview-meta">
+              <span>STRATEGY EQUITY · BENCHMARK</span>
+              <strong>+28.4%</strong>
+            </div>
+            <svg viewBox="0 0 360 96" fill="none" className="login-preview-curve">
+              <defs>
+                <linearGradient id="trineLoginFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <line x1="0" y1="24" x2="360" y2="24" stroke="var(--border-soft)" strokeDasharray="3 5" />
+              <line x1="0" y1="56" x2="360" y2="56" stroke="var(--border-soft)" strokeDasharray="3 5" />
+              <path
+                d="M0 78 C32 74, 54 66, 86 64 C118 62, 138 71, 170 55 C202 39, 224 44, 256 32 C288 20, 318 24, 360 10 L360 96 L0 96 Z"
+                fill="url(#trineLoginFill)"
+              />
+              <path
+                d="M0 78 C32 74, 54 66, 86 64 C118 62, 138 71, 170 55 C202 39, 224 44, 256 32 C288 20, 318 24, 360 10"
+                stroke="var(--accent)"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+              <path
+                d="M0 82 C44 79, 88 76, 132 74 C180 72, 232 63, 286 58 C318 55, 340 52, 360 47"
+                stroke="var(--muted)"
+                strokeOpacity="0.4"
+                strokeWidth="1.4"
+                strokeDasharray="4 4"
+                strokeLinecap="round"
+              />
+              <circle cx="360" cy="10" r="3.5" fill="var(--accent)" />
+            </svg>
+          </div>
         </div>
-        <div className="login-capabilities"><span>行情 · 回测 · 组合研究</span><span>账户 · 资产 · 定投手账</span></div>
+        <div className="login-capabilities">
+          <span>行情 · 回测 · 组合研究</span>
+          <span>账户 · 资产 · 定投手账</span>
+        </div>
       </section>
       <section className="login-panel">
         <form

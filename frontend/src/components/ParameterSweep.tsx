@@ -72,7 +72,7 @@ export function ParameterSweep({ fields, payload, onApply, disabled = false }: {
   }
   const stale = snapshot !== identity
   const percent = (n: number | null | undefined) => n == null ? '—' : `${(n * 100).toFixed(2)}%`
-  return <details className="parameter-sweep"><summary><SlidersHorizontal size={18}/><span><strong>比较参数</strong><small>多组回测</small></span><ChevronDown size={16}/></summary>
+  return <details className="parameter-sweep"><summary><SlidersHorizontal size={14}/><span><strong>比较参数</strong><small>多组回测</small></span><ChevronDown size={14}/></summary>
     <p>勾选参数、设置范围，逐组回测并按收益率排序。</p>
     <fieldset disabled={busy || disabled}><BacktestPeriod label="比较" start={start} end={end} disabled={busy || disabled} onApply={(start, end) => { setStart(start);setEnd(end) }}/>
     <p className="sweep-example">例：10到30，每次增加10，会比较10、20、30。</p>

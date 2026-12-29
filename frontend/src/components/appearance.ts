@@ -24,6 +24,6 @@ export function applyAppearance() {
   const light = theme === 'white' || theme === 'mist'
   document.documentElement.dataset.theme = theme
   document.documentElement.style.setProperty('--accent', (light ? lightAccents : accents)[accent])
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f5f7fa' : '#0b0f14')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f7f6f3' : '#0a0f17')
   window.dispatchEvent(new Event('atlas-appearance-change'))
 }

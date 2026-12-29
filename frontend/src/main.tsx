@@ -10,6 +10,7 @@ import './theme.css'
 import './terminal-density.css'
 import './workspace-unified.css'
 import './trine.css'
+import './trine-redesign.css'
 import { applyAppearance } from './components/appearance'
 
 applyAppearance()

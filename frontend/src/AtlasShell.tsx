@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { ChartCandlestick, Wallet, LogOut, LoaderCircle, X, ChevronUp, ShieldCheck } from 'lucide-react'
+import { TrineMark } from './components/TrineMark'
 import LoginScreen from './journal/components/LoginScreen'
 import { setStorageUser } from './storage'
 import { guardLabHashChange, requestLabNavigation, trackAtlasHistoryEntry } from './lab-navigation'
@@ -117,7 +118,7 @@ export default function AtlasShell() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : '退出失败') }
     finally { setBusy(false) }
   }
-  if (!session) return <main className="atlas-connecting"><ChartCandlestick size={30} /><h1>Trine</h1><p role="status">{error || '正在连接你的工作台…'}</p>{error && <button onClick={() => void refreshSession().catch((cause: Error) => setError(cause.message))}>重新连接</button>}</main>
+  if (!session) return <main className="atlas-connecting"><span className="atlas-connecting-mark" aria-hidden="true"><TrineMark size={26} /></span><h1>Trine</h1><p role="status">{error || '正在连接你的工作台…'}</p>{error && <button onClick={() => void refreshSession().catch((cause: Error) => setError(cause.message))}>重新连接</button>}</main>
   if (!session.authenticated) return <div className="journal-root atlas-auth"><LoginScreen busy={busy} error={error} registrationEnabled={session.registrationEnabled} onAuthenticate={authenticate} /></div>
   return <div className="atlas-shell" key={session.userId ?? session.email}>
     <header className="atlas-header">
